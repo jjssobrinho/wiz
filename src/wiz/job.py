@@ -1,19 +1,28 @@
-"""Job files: one module per line, compiled to a Flow.
+"""Job files: a list of modules, compiled to a Flow.
 
     # demo.job
     in         file=marm.wiz select=range(tracf, 1, 120, 10)
     sort       keys=fldr,offset
-    attributes add name=wb_twt units=ms expr="1000*sqrt((2*450)**2 + offset**2)/1500"
+    attributes add name=wb_twt units=ms
+        expr="1000*sqrt((2*450)**2 + offset**2)/1500"
+    gain                  # (a module with time-varying parameters time, scale)
+        time=0     scale=1
+        time=1500  scale=4
 
 Grammar:
-    statement := MODULE [ACTION] {KEY=VALUE}       one per logical line
+    module    := MODULE [ACTION] {KEY=VALUE}       starts at column 1
+                 {indented line of [ACTION] {KEY=VALUE}}
     VALUE     := "quoted"  (escapes: \\" and \\\\)
                | bare      (no spaces, except inside balanced parentheses)
+    A module starts on a line beginning at column 1; every following indented
+    line continues it (blank and comment lines in between are ignored).
     '#' starts a comment (outside quotes); a trailing '\\' continues the line.
     $VAR and ${VAR} are replaced by environment variables before tokenizing
     (not inside comments); $$ is a literal '$'; an undefined variable is an error.
     ACTION is allowed only for modules that declare actions. A key may be
-    repeated only if its parameter is declared multiple=True.
+    repeated only if its parameter is declared multiple=True, or once per line
+    for table parameters (Param(table=...)): each line of the module's block is
+    one row of the table, so time-varying values are written one time per line.
 
 parse_job() handles syntax only; build_flow() looks modules up and configures
 them; load_job() does both for a file. All errors are JobErrors pointing at
@@ -107,10 +116,11 @@ class _Line:
     """Scanner over one physical line; appends tokens for the current statement."""
 
     def __init__(self, text: str, lineno: int, path: str, module: str | None,
-                 colmap: list[int] | None = None):
+                 colmap: list[int] | None = None, row: int = 0):
         self.s, self.n, self.lineno, self.path = text, len(text), lineno, path
         self.module = module
         self.colmap = colmap
+        self.row = row
 
     def col(self, pos: int) -> int:
         """1-based column in the original line for position pos of the scanned text."""
@@ -162,7 +172,7 @@ class _Line:
                 raise self.error(j, f"space before '=': write {word}=value with no spaces")
             if not word.isidentifier():
                 raise self.error(start, f"unexpected {word!r}; expected a name or key=value")
-            tokens.append(("word", word, self.lineno, self.col(start)))
+            tokens.append(("word", word, self.lineno, self.col(start), self.row))
             if self.module is None:
                 self.module = word
 
@@ -216,7 +226,7 @@ class _Line:
                 raise self.error(opened[-1], "unclosed '(' (values cannot span lines)")
             text, quoted = s[start:i], False
         tokens.append(("param", key, RawValue(text, self.lineno, self.col(start), quoted,
-                                              self.lineno, self.col(key_pos))))
+                                              self.lineno, self.col(key_pos), self.row)))
         return i
 
 
@@ -228,17 +238,28 @@ def parse_job(text: str, path: str = "<job>",
     """
     env = os.environ if env is None else env
     steps: list[Step] = []
-    tokens: list = []
-    module = None
+    tokens: list = []          # tokens of the module being read
+    row, cont = 0, False
     for lineno, line in enumerate(text.splitlines(), 1):
+        if not cont:
+            content = line.lstrip(_BLANK)
+            if not content or content.startswith("#"):
+                continue
+            if len(content) < len(line):        # indented: continues the module
+                if not tokens:
+                    raise JobError(path, lineno, len(line) - len(content) + 1, None,
+                                   "indented line with no module above it; a module "
+                                   "starts at column 1")
+                row += 1
+            else:
+                if tokens:
+                    steps.append(_statement(tokens, path))
+                tokens, row = [], 0
         colmap = None
         if "$" in line:
             line, colmap = expand_vars(line, env, path, lineno)
-        cont = _Line(line, lineno, path, module, colmap).scan(tokens)
-        module = next((t[1] for t in tokens if t[0] == "word"), None) if tokens else None
-        if tokens and not cont:
-            steps.append(_statement(tokens, path))
-            tokens, module = [], None
+        module = next((t[1] for t in tokens if t[0] == "word"), None)
+        cont = _Line(line, lineno, path, module, colmap, row).scan(tokens)
     if tokens:
         steps.append(_statement(tokens, path))
     return steps
@@ -256,8 +277,13 @@ def _statement(tokens: list, path: str) -> Step:
             if step.action is None and not step.params:
                 step.action, step.action_pos = tok[1], (tok[2], tok[3])
                 continue
+            hint = ""
+            if tok[4] > 0:
+                hint = (f" (indented lines continue {step.module!r} from line {step.line}; "
+                        f"start a new module at column 1)")
             raise JobError(path, tok[2], tok[3], step.module,
-                           f"unexpected word {tok[1]!r}; parameters are written key=value")
+                           f"unexpected word {tok[1]!r}; parameters are written "
+                           f"key=value{hint}")
         step.params.setdefault(tok[1], []).append(tok[2])
     return step
 
@@ -286,14 +312,22 @@ def build_flow(steps: list[Step], path: str = "<job>",
         _check_action(cls, st, path)
         declared = {p.name: p for p in cls.all_params()}
         for key, occ in st.params.items():
-            if len(occ) > 1 and key in declared and not declared[key].multiple:
+            p = declared.get(key)
+            if len(occ) > 1 and p is not None and not p.multiple and p.table is None:
                 first, again = occ[0], occ[1]
                 raise JobError(path, again.key_line, again.key_col, st.module,
                                f"parameter {key!r} given twice (first at line "
                                f"{first.key_line}, col {first.key_col})")
-        origin = Origin(path, st.line, st.col, {k: list(v) for k, v in st.params.items()})
-        values = {k: (v[0].text if len(v) == 1 else [x.text for x in v])
-                  for k, v in st.params.items()}
+        occurrences = {k: list(v) for k, v in st.params.items()}
+        occurrences.update(_table_rows(st, declared, path))
+        origin = Origin(path, st.line, st.col, occurrences)
+        values = {}
+        for k, occ in occurrences.items():
+            p = declared.get(k)
+            if p is not None and p.table is not None:
+                values[k] = [rv.text if rv is not None else None for rv in occ]
+            else:
+                values[k] = occ[0].text if len(occ) == 1 else [x.text for x in occ]
         try:
             m = cls(st.action, base_dir=base_dir, **values)
         except ParamError as e:
@@ -307,6 +341,46 @@ def build_flow(steps: list[Step], path: str = "<job>",
         m.origin = origin
         flow.add(m)
     return flow
+
+
+def _table_rows(st: Step, declared: dict, path: str) -> dict[str, list[RawValue | None]]:
+    """Table columns of one module, aligned by row: {column: [value or None per row]}.
+
+    A row is a line of the module's block that has a value of any column of
+    the table; it must have each column at most once and every required one.
+    """
+    tables: dict[str, list] = {}
+    for p in declared.values():
+        if p.table is not None:
+            tables.setdefault(p.table, []).append(p)
+    out: dict[str, list[RawValue | None]] = {}
+    for table, cols in tables.items():
+        by_row: dict[int, dict[str, RawValue]] = {}
+        for p in cols:
+            for rv in st.params.get(p.name, ()):
+                row = by_row.setdefault(rv.row, {})
+                if p.name in row:
+                    first = row[p.name]
+                    raise JobError(path, rv.key_line, rv.key_col, st.module,
+                                   f"parameter {p.name!r} given twice in one row of table "
+                                   f"{table!r} (first at col {first.key_col}); write one "
+                                   f"row per line")
+                row[p.name] = rv
+        if not by_row:
+            continue
+        names = ", ".join(p.name for p in cols)
+        rows = [by_row[r] for r in sorted(by_row)]
+        for row in rows:
+            for p in cols:
+                if p.required and p.name not in row:
+                    first = min(row.values(), key=lambda rv: (rv.key_line, rv.key_col))
+                    raise JobError(path, first.key_line, first.key_col, st.module,
+                                   f"missing {p.name!r} in this row of table {table!r} "
+                                   f"({names}; one row per line)")
+        for p in cols:
+            if any(p.name in row for row in rows):
+                out[p.name] = [row.get(p.name) for row in rows]
+    return out
 
 
 def _check_action(cls: type[Module], st: Step, path: str) -> None:

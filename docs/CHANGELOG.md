@@ -3,6 +3,21 @@
 Package versions (this file) and the on-disk format version (`wiz_version` in
 `meta.json`) are numbered independently; see *Versioning* in [SPEC.md](SPEC.md).
 
+## Unreleased
+
+### Job files
+- A module no longer has to fit on one line: it starts on a line at column 1 and
+  every following indented line continues it. **Breaking:** an indented line now
+  always continues the module above; a job with indented module lines must start
+  them at column 1 (the error says so).
+- Table parameters (`Param(..., table="name")`) for values that vary, e.g. with
+  time: each line of the module's block is one row; every column converts to a
+  list with one value per row. Rows are checked for missing required columns and
+  repeated keys, with file:line:col errors. Descriptors gain a `"table"` field.
+- `Module.job_line()` writes repeatable parameters once per value (previously
+  joined into one value, which did not parse back for `in merge=`) and table rows
+  on indented lines; `--dry-run` prints those rows under the module.
+
 ## 0.3.0
 
 Named trace vectors, on disk and in flows. Writes **format 0.2**; reads 0.1 and 0.2.

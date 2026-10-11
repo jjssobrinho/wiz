@@ -9,7 +9,8 @@
 
 in         file=$WIZ_TEST_SU select=range(tracf, 1, 9999, 10)
 sort       keys=fldr,offset
-attributes add name=wb_twt units=ms expr="1000*sqrt((2*450)**2 + offset**2)/1500"
+attributes add name=wb_twt units=ms
+           expr="1000*sqrt((2*450)**2 + offset**2)/1500"
 qcamp      from=wb_twt-50 to=wb_twt+150 out=rms_wb summary=$TMP/rms.csv
 list       keys=fldr,offset,wb_twt,rms_wb gathers=true
 out        file=$TMP/marm_qc.wiz

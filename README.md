@@ -44,7 +44,7 @@ in chunks, and records a history entry.
 
 ## Running jobs
 
-A job file lists one module per line. `wiz run` validates the whole flow before any
+A job file lists modules, each starting at column 1 and continued on indented lines. `wiz run` validates the whole flow before any
 trace is read (parameters, attribute names, expressions, sort order, gather
 requirements, output paths), then streams gathers through it one at a time.
 [examples/marmousi_qc.job](examples/marmousi_qc.job):
@@ -64,7 +64,8 @@ The QC example:
 ```
 in         file=$WIZ_TEST_SU select=range(tracf, 1, 9999, 10)
 sort       keys=fldr,offset
-attributes add name=wb_twt units=ms expr="1000*sqrt((2*450)**2 + offset**2)/1500"
+attributes add name=wb_twt units=ms
+           expr="1000*sqrt((2*450)**2 + offset**2)/1500"
 qcamp      from=wb_twt-50 to=wb_twt+150 out=rms_wb summary=$TMP/rms.csv
 list       keys=fldr,offset,wb_twt,rms_wb gathers=true
 out        file=$TMP/marm_qc.wiz
@@ -79,6 +80,26 @@ WIZ_TEST_SU=/data/marm.su TMP=/tmp/qc wiz run examples/marmousi_qc.job
 
 * `module [action] key=value ...` — the action word only for modules that declare
   actions (`attributes add ...`).
+* A module starts on a line beginning at column 1. Every following indented line
+  continues it, so a module with many parameters can spread them over several
+  lines (blank and comment lines in between are ignored):
+
+  ```
+  attributes add
+      name=wb_twt units=ms
+      expr="1000*sqrt((2*450)**2 + offset**2)/1500"
+  ```
+* Parameters that vary (for example with time) are *table* parameters: each line
+  of the module's block is one row, so you write one time per line. A row must
+  give every required column, at most once; optional columns take their default
+  in rows that leave them out. The module reference marks them
+  "(table `name`: one row per line)".
+
+  ```
+  gain                      # a module whose time and scale form a table
+      time=0     scale=1
+      time=1500  scale=4
+  ```
 * Values are bare (no spaces, except inside balanced parentheses, so
   `select=range(tracf, 1, 120, 10)` is one value) or `"double quoted"` (`\"` and
   `\\` escape). `#` starts a comment; a trailing `\` continues the line.

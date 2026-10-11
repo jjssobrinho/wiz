@@ -15,6 +15,19 @@ A module declares its parameters as a class attribute and is registered by name:
 Modules with several modes declare actions (job syntax: `attributes add ...`);
 a Param can be limited to some actions with Param(..., actions=("add",)).
 
+Parameters that vary (e.g. with time) are declared as a table: every Param with
+the same table= name is one column, and each line of the module's block in a job
+file is one row:
+
+    gain
+        time=0     scale=1
+        time=1500  scale=4
+
+    params = (Param("time", "float", required=True, table="gain"),
+              Param("scale", "float", required=True, table="gain"))
+
+Each converts to a list with one value per row (in file order).
+
 Module.describe() returns a JSON-serializable descriptor of the module; it is
 the single source of truth for documentation, editor completion and adapters.
 """
@@ -58,6 +71,10 @@ class Param:
     actions   the module actions this parameter applies to (None = all)
     multiple  may be given several times (key=a key=b); the value is then a list
               of all occurrences (selectors from all occurrences are concatenated)
+    table     name of the table this parameter is a column of: one value per row,
+              one row per line in a job file; the value is a list (one entry per
+              row). required means required in every row; a row without an
+              optional column gets the default
     common    accepted by every module (declared once in COMMON_PARAMS)
     """
     name: str
@@ -68,6 +85,7 @@ class Param:
     help: str = ""
     actions: tuple[str, ...] | None = None
     multiple: bool = False
+    table: str | None = None
     common: bool = False
 
     def __post_init__(self):
@@ -80,6 +98,12 @@ class Param:
             object.__setattr__(self, "choices", tuple(self.choices))
         if self.actions is not None:
             object.__setattr__(self, "actions", tuple(self.actions))
+        if self.table is not None:
+            if not self.table.isidentifier():
+                raise WizError(f"parameter {self.name!r}: invalid table name {self.table!r}")
+            if self.multiple:
+                raise WizError(f"parameter {self.name!r}: a table column cannot also be "
+                               f"multiple=True (it already takes one value per row)")
 
     def applies_to(self, action: str | None) -> bool:
         return self.actions is None or action in self.actions
@@ -90,10 +114,25 @@ class Param:
                 "choices": list(self.choices) if self.choices is not None else None,
                 "help": self.help,
                 "actions": list(self.actions) if self.actions is not None else None,
-                "multiple": self.multiple, "common": self.common}
+                "multiple": self.multiple, "table": self.table, "common": self.common}
 
     def convert_all(self, value, module: str = "?", base_dir=None):
-        """convert(), applied to each occurrence for multiple=True parameters."""
+        """convert(), applied to each occurrence (multiple=True) or row (table=).
+
+        Table rows given as None get the default.
+        """
+        if self.table is not None:
+            rows = list(value) if isinstance(value, (list, tuple)) else [value]
+            default = (self.convert(self.default, module, base_dir)
+                       if self.default is not None else None)
+            out = []
+            for i, v in enumerate(rows):
+                try:
+                    out.append(default if v is None else self.convert(v, module, base_dir))
+                except ParamError as e:
+                    e.index = i
+                    raise
+            return out
         if not self.multiple:
             return self.convert(value, module, base_dir)
         occurrences = list(value) if isinstance(value, (list, tuple)) else [value]
@@ -252,10 +291,31 @@ class Module:
         return f"{self.name} {self.action}" if self.action else self.name
 
     def job_line(self) -> str:
-        """The configured module written back in job syntax (defaults included)."""
+        """The configured module written back in job syntax (defaults included).
+
+        Repeatable parameters are written once per value (selectors as one value);
+        table rows follow on indented lines, one row per line.
+        """
+        declared = {p.name: p for p in self.all_params()}
         parts = [self.label]
-        parts += [f"{k}={format_value(v)}" for k, v in self.values.items() if v is not None]
-        return " ".join(parts)
+        tables: dict[str, list[list[str]]] = {}
+        for k, v in self.values.items():
+            p = declared.get(k)
+            if v is None:
+                continue
+            if p is not None and p.table is not None:
+                rows = tables.setdefault(p.table, [[] for _ in v])
+                for row, x in zip(rows, v):
+                    if x is not None:
+                        row.append(f"{k}={format_value(x)}")
+            elif p is not None and p.multiple and not (v and isinstance(v[0], Selector)):
+                parts += [f"{k}={format_value(x)}" for x in v]
+            else:
+                parts.append(f"{k}={format_value(v)}")
+        lines = [" ".join(parts)]
+        for rows in tables.values():
+            lines += ["    " + " ".join(row) for row in rows]
+        return "\n".join(lines)
 
     def behavior(self) -> str:
         """Trace behavior of this configured module (may depend on its parameters).
@@ -336,12 +396,39 @@ class Module:
                 raise ParamError(self.name, p.name,
                                  f"missing required parameter {p.name!r}"
                                  + (f" for {what}" if action else ""))
+            elif p.table is not None:
+                out[p.name] = None      # filled row by row in _check_tables
             else:
                 out[p.name] = (p.convert_all(p.default, self.name, base_dir)
                                if p.default is not None else None)
+        self.base_dir = base_dir
+        self._check_tables(params, action, out)
         self.action = action
         self.values = out
-        self.base_dir = base_dir
+
+    def _check_tables(self, params, action, out: dict) -> None:
+        """Every given column of a table has one value per row; columns not given
+        get their default in every row. A table with no column given stays None."""
+        tables: dict[str, list[Param]] = {}
+        for p in params:
+            if p.table is not None and p.applies_to(action):
+                tables.setdefault(p.table, []).append(p)
+        for table, cols in tables.items():
+            given = [p for p in cols if out[p.name] is not None]
+            if not given:
+                continue
+            nrows = len(out[given[0].name])
+            for p in given[1:]:
+                n = len(out[p.name])
+                if n != nrows:
+                    names = ", ".join(c.name for c in cols)
+                    raise ParamError(self.name, p.name,
+                                     f"parameter {p.name!r}: {n} value{'s' * (n != 1)} for "
+                                     f"{nrows} row{'s' * (nrows != 1)} of table {table!r} "
+                                     f"({names})", at_value=True)
+            for p in cols:
+                if out[p.name] is None:
+                    out[p.name] = p.convert_all([None] * nrows, self.name, self.base_dir)
 
     # -- validation -----------------------------------------------------------
     def check_input(self, info: StreamInfo | None) -> None:

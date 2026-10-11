@@ -41,6 +41,7 @@ class RawValue:
     quoted: bool
     key_line: int
     key_col: int
+    row: int = 0        # logical line within the module's block (0 = the module line)
 
 
 @dataclass
@@ -49,13 +50,16 @@ class Origin:
     path: str
     line: int
     col: int
-    params: dict[str, list[RawValue]] = field(default_factory=dict)  # every occurrence
+    # every occurrence; for table parameters one entry per row (None: not given there)
+    params: dict[str, list[RawValue | None]] = field(default_factory=dict)
 
     def locate(self, exc: BaseException | None = None) -> tuple[int, int]:
         """Best (line, col) for an error: the parameter or value at fault, else the module."""
         if isinstance(exc, ParamError) and exc.param in self.params:
             occ = self.params[exc.param]
             rv = occ[min(exc.index, len(occ) - 1)]
+            if rv is None:
+                rv = next(r for r in occ if r is not None)
             if exc.at_value:
                 return rv.line, rv.col + int(rv.quoted) + (exc.offset or 0)
             return rv.key_line, rv.key_col

@@ -88,7 +88,10 @@ def _dry_run(path: str, flow) -> None:
     for m, info, fused in rows:
         line = f"  (line {m.origin.line})" if m.origin else ""
         behavior = "fused" if id(m) in fused_parts and not m.is_source else m.behavior()
-        print(f"\n[{m.step + 1}] {m.job_line()}  — {behavior}{line}")
+        first, *rows = m.job_line().split("\n")
+        print(f"\n[{m.step + 1}] {first}  — {behavior}{line}")
+        for row in rows:                      # table rows, one per line
+            print(f"    {row}")
         if fused is not None:
             print(f"    fused: {fused.name} runs as one step; {fused.fused_note}")
         t0 = "per-trace" if info.t0 is None else f"{info.t0:g} ms"
@@ -153,6 +156,8 @@ def module_reference(classes) -> str:
                 desc += " (one of " + ", ".join(f"`{c}`" for c in prm["choices"]) + ")"
             if prm["multiple"]:
                 desc += " (repeatable)"
+            if prm["table"]:
+                desc += f" (table `{prm['table']}`: one row per line)"
             if prm["actions"]:
                 desc += " [" + ", ".join(prm["actions"]) + "]"
             out.append(f"| {name} | {prm['type']} | {default} | {cell(desc)} |")
