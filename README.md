@@ -4,7 +4,7 @@ Seismic processing framework built around the **wiz** trace format: SU/SEG-Y-lik
 traces with a columnar header store, so attributes can be added or removed
 without rewriting the data. Format details: [docs/SPEC.md](docs/SPEC.md).
 
-Status: **Phase 1** — format library and SU conversion.
+Status: format library, SU conversion, flow runtime and job files (no processing modules yet).
 
 ## Install
 
@@ -21,6 +21,37 @@ wiz su2wiz marm.su marm.wiz
 wiz info marm.wiz
 wiz wiz2su marm.wiz marm_back.su      # --big-endian for XDR output
 ```
+
+## Job files
+
+A job (`*.job`) lists one module per line; `wiz run` validates the whole flow
+before reading any data, then streams gathers through it.
+
+```
+# demo.job
+in         file=marm.wiz select=range(tracf, 1, 120, 10)
+sort       keys=fldr,offset
+attributes add name=wb_twt units=ms expr="1000*sqrt((2*450)**2 + offset**2)/1500"
+qcamp      from=wb_twt to=wb_twt+400 out=rms_wb
+out        file=marm_qc.wiz
+```
+
+* `module [action] key=value ...`; the action word only for modules that declare actions.
+* Values are bare (no spaces, except inside balanced parentheses) or `"quoted"`
+  (`\"` and `\\` escape). `#` starts a comment; a trailing `\` continues the line.
+* Relative file paths are resolved against the job file's directory.
+* `expr` values are safe arithmetic over attributes: numbers, names, `+ - * / ** %`,
+  comparisons, and `sqrt abs exp log sin cos tan arctan2 minimum maximum where
+  floor ceil round`. Nothing else is evaluated.
+
+```bash
+wiz run demo.job --dry-run   # validate; print each step and the stream after it
+wiz run demo.job             # run; progress on stderr, log in demo.log
+wiz modules                  # list modules;  wiz modules NAME  prints its descriptor (JSON)
+```
+
+Errors point at the file position, e.g.
+`demo.job:5:12: qcamp: unknown parameter 'form' (did you mean 'from'?)`.
 
 ## Python
 

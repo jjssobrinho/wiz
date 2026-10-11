@@ -12,22 +12,28 @@ A module declares its parameters as a class attribute and is registered by name:
             gather.data *= self.values["factor"]
             yield gather
 
+Modules with several modes declare actions (job syntax: `attributes add ...`);
+a Param can be limited to some actions with Param(..., actions=("add",)).
+
 Module.describe() returns a JSON-serializable descriptor of the module; it is
 the single source of truth for documentation, editor completion and adapters.
 """
 from __future__ import annotations
 
-import ast
 import difflib
 import numbers
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, ClassVar, Iterable
 
 from ..dataset import WizError
+from ..expr import Expr, ExprError
+from .errors import Origin, ParamError
 from .gather import Gather, StreamInfo
 
-PARAM_TYPES = ("int", "float", "str", "bool", "keys", "expr", "selector")
+PARAM_TYPES = ("int", "float", "str", "bool", "keys", "expr", "selector", "path")
 TRACE_BEHAVIORS = ("1:1", "reducing", "generating", "barrier")
+RESERVED_PARAMS = frozenset({"base_dir"})
 _TRUE = {"true", "yes", "on", "1"}
 _FALSE = {"false", "no", "off", "0"}
 
@@ -39,8 +45,10 @@ class Param:
     type  int | float | str | bool
           keys      comma-separated attribute names (or a list); a leading '-'
                     is allowed for descending sort keys; converts to list[str]
-          expr      expression string, syntax-checked
+          expr      expression over attributes (see wiz.expr); converts to Expr
           selector  trace selection string (format defined by the selecting modules)
+          path      file path; relative paths are resolved against the job's directory
+    actions  the module actions this parameter applies to (None = all)
     """
     name: str
     type: str
@@ -48,6 +56,7 @@ class Param:
     required: bool = False
     choices: tuple | None = None
     help: str = ""
+    actions: tuple[str, ...] | None = None
 
     def __post_init__(self):
         if not self.name.isidentifier():
@@ -57,17 +66,24 @@ class Param:
                            f"expected one of {list(PARAM_TYPES)}")
         if self.choices is not None:
             object.__setattr__(self, "choices", tuple(self.choices))
+        if self.actions is not None:
+            object.__setattr__(self, "actions", tuple(self.actions))
+
+    def applies_to(self, action: str | None) -> bool:
+        return self.actions is None or action in self.actions
 
     def describe(self) -> dict:
         return {"name": self.name, "type": self.type, "default": self.default,
                 "required": self.required,
                 "choices": list(self.choices) if self.choices is not None else None,
-                "help": self.help}
+                "help": self.help,
+                "actions": list(self.actions) if self.actions is not None else None}
 
-    def convert(self, value, module: str = "?"):
+    def convert(self, value, module: str = "?", base_dir=None):
         """Type-check and convert a user value (Python object or job-file string)."""
-        def fail(why: str):
-            raise WizError(f"{module}: parameter {self.name!r}: {why}")
+        def fail(why: str, offset: int | None = None):
+            raise ParamError(module, self.name, f"parameter {self.name!r}: {why}",
+                             at_value=True, offset=offset)
 
         t = self.type
         if t == "int":
@@ -109,17 +125,24 @@ class Param:
             dups = sorted({k for k in seen if seen.count(k) > 1})
             if dups:
                 fail(f"attribute(s) listed more than once: {', '.join(dups)}")
-        else:  # str, expr, selector
+        elif t == "expr":
+            if not isinstance(value, Expr):
+                if not isinstance(value, str):
+                    fail(f"expected an expression string, got {value!r}")
+                try:
+                    value = Expr(value)
+                except ExprError as e:
+                    fail(e.msg, e.offset)
+        elif t == "path":
+            if not isinstance(value, (str, Path)) or not str(value).strip():
+                fail(f"expected a file path, got {value!r}")
+            value = Path(str(value).strip()).expanduser()
+            if base_dir is not None and not value.is_absolute():
+                value = Path(base_dir) / value
+        else:  # str, selector
             if not isinstance(value, str):
                 fail(f"expected a string, got {value!r}")
-            if t == "expr":
-                if not value.strip():
-                    fail("expression is empty")
-                try:
-                    ast.parse(value.strip(), mode="eval")
-                except SyntaxError as e:
-                    fail(f"invalid expression {value!r}: {e.msg}")
-            elif t == "selector" and not value.strip():
+            if t == "selector" and not value.strip():
                 fail("selector is empty")
 
         if self.choices is not None and value not in self.choices:
@@ -134,27 +157,38 @@ class Module:
       sources       validate(None) -> StreamInfo and generate() -> Iterable[Gather]
       other modules validate(info) -> StreamInfo and process(gather) -> Iterable[Gather],
                     plus finish() -> Iterable[Gather] if they buffer gathers
-    Configured values are in self.values (name -> converted value).
+    Configured values are in self.values (name -> converted value), the chosen
+    action in self.action. Modules built from a job file carry self.origin.
     """
     name: ClassVar[str] = ""
     help: ClassVar[str] = ""
     params: ClassVar[tuple[Param, ...]] = ()
+    actions: ClassVar[tuple[str, ...]] = ()
     trace_behavior: ClassVar[str] = "1:1"
     requires_gathers: ClassVar[bool] = False
     is_source: ClassVar[bool] = False
+    origin: Origin | None = None
 
-    def __init__(self, **values):
+    def __init__(self, action: str | None = None, /, *, base_dir=None, **values):
+        self.action: str | None = None
         self.values: dict[str, Any] = {}
-        self.configure(**values)
+        self.configure(action, base_dir=base_dir, **values)
 
     def __repr__(self) -> str:
-        args = ", ".join(f"{k}={v!r}" for k, v in self.values.items())
-        return f"{type(self).__name__}({args})"
+        args = [repr(self.action)] if self.action else []
+        args += [f"{k}={v!r}" for k, v in self.values.items() if v is not None]
+        return f"{type(self).__name__}({', '.join(args)})"
+
+    @property
+    def label(self) -> str:
+        """Module name plus action, as written in a job file."""
+        return f"{self.name} {self.action}" if self.action else self.name
 
     # -- description ----------------------------------------------------------
     @classmethod
     def describe(cls) -> dict:
         return {"name": cls.name, "help": cls._help_text(),
+                "actions": list(cls.actions),
                 "params": [p.describe() for p in cls.params],
                 "trace_behavior": cls.trace_behavior,
                 "requires_gathers": cls.requires_gathers,
@@ -168,43 +202,85 @@ class Module:
         return doc.split("\n\n")[0].replace("\n", " ") if doc else ""
 
     # -- configuration --------------------------------------------------------
-    def configure(self, **values) -> None:
-        """Check, convert and store parameter values; apply defaults."""
+    def configure(self, action: str | None = None, /, *, base_dir=None, **values) -> None:
+        """Check, convert and store the action and parameter values; apply defaults."""
+        if self.actions:
+            if action is None:
+                raise WizError(f"{self.name}: missing action, expected one of "
+                               f"{', '.join(self.actions)}")
+            if action not in self.actions:
+                close = difflib.get_close_matches(action, self.actions, n=1)
+                hint = f" (did you mean {close[0]!r}?)" if close else ""
+                raise WizError(f"{self.name}: unknown action {action!r}{hint}; "
+                               f"actions are: {', '.join(self.actions)}")
+        elif action is not None:
+            raise WizError(f"{self.name}: takes no action, got {action!r}")
+
         declared = {p.name: p for p in self.params}
-        unknown = [k for k in values if k not in declared]
-        if unknown:
-            k = unknown[0]
-            close = difflib.get_close_matches(k, declared, n=1)
-            hint = f" (did you mean {close[0]!r}?)" if close else ""
-            known = ", ".join(declared) or "none"
-            raise WizError(f"{self.name}: unknown parameter {k!r}{hint}; "
-                           f"parameters are: {known}")
+        for k in values:
+            if k not in declared:
+                close = difflib.get_close_matches(k, declared, n=1)
+                hint = f" (did you mean {close[0]!r}?)" if close else ""
+                known = ", ".join(p.name for p in self.params
+                                  if p.applies_to(action)) or "none"
+                raise ParamError(self.name, k, f"unknown parameter {k!r}{hint}; "
+                                               f"parameters are: {known}")
+            if values[k] is not None and not declared[k].applies_to(action):
+                raise ParamError(self.name, k, f"parameter {k!r} is not used by "
+                                               f"'{self.name} {action}'")
         out = {}
         for p in self.params:
-            if p.name in values and values[p.name] is not None:
-                out[p.name] = p.convert(values[p.name], self.name)
+            if not p.applies_to(action):
+                out[p.name] = None
+            elif p.name in values and values[p.name] is not None:
+                out[p.name] = p.convert(values[p.name], self.name, base_dir)
             elif p.required:
-                raise WizError(f"{self.name}: missing required parameter {p.name!r}")
+                what = f"'{self.name} {action}'" if action else self.name
+                raise ParamError(self.name, p.name,
+                                 f"missing required parameter {p.name!r}"
+                                 + (f" for {what}" if action else ""))
             else:
-                out[p.name] = (p.convert(p.default, self.name)
+                out[p.name] = (p.convert(p.default, self.name, base_dir)
                                if p.default is not None else None)
+        self.action = action
         self.values = out
 
     # -- validation -----------------------------------------------------------
     def check_input(self, info: StreamInfo | None) -> None:
-        """Generic checks on the input stream, run by Flow before validate()."""
-        if self.requires_gathers and info is not None and not info.grouped:
+        """Generic checks on the input stream, run by Flow before validate().
+
+        Also checks that every attribute used by an expr parameter exists.
+        """
+        if info is None:
+            return
+        if self.requires_gathers and not info.grouped:
             raise WizError("requires gathers, but its input is ungrouped chunks of "
                            "traces; add a sort before it so traces are grouped by a "
                            "primary key")
+        for p in self.params:
+            e = self.values.get(p.name)
+            if p.type == "expr" and e is not None:
+                missing = info.missing(e.names)
+                if missing:
+                    have = ", ".join(sorted(info.attributes)) or "none"
+                    raise ParamError(self.name, p.name,
+                                     f"parameter {p.name!r}: unknown attribute(s) "
+                                     f"{', '.join(missing)}; the input stream has: {have}",
+                                     at_value=True)
 
-    def require_attributes(self, info: StreamInfo, names: Iterable[str]) -> None:
-        """Raise if any of names (leading '-' ignored) is not in the stream."""
+    def require_attributes(self, info: StreamInfo, names: Iterable[str],
+                           param: str | None = None) -> None:
+        """Raise if any of names (leading '-' ignored) is not in the stream.
+
+        Pass param= to point job-file errors at that parameter's value.
+        """
         missing = info.missing(names)
         if missing:
             have = ", ".join(sorted(info.attributes)) or "none"
-            raise WizError(f"unknown attribute(s) {', '.join(missing)}; "
-                           f"the input stream has: {have}")
+            msg = f"unknown attribute(s) {', '.join(missing)}; the input stream has: {have}"
+            if param is None:
+                raise WizError(msg)
+            raise ParamError(self.name, param, f"parameter {param!r}: {msg}", at_value=True)
 
     def validate(self, info: StreamInfo | None) -> StreamInfo:
         """Check the input stream and return the output stream description.
@@ -244,7 +320,16 @@ def register_module(cls: type[Module]) -> type[Module]:
     names = [p.name for p in cls.params]
     if len(set(names)) != len(names):
         raise WizError(f"{cls.name}: duplicate parameter names in {names}")
+    reserved = RESERVED_PARAMS.intersection(names)
+    if reserved:
+        raise WizError(f"{cls.name}: parameter name(s) {sorted(reserved)} are reserved")
+    for a in cls.actions:
+        if not a.isidentifier():
+            raise WizError(f"{cls.name}: action {a!r} must be a valid identifier")
     for p in cls.params:
+        bad = [a for a in p.actions or () if a not in cls.actions]
+        if bad:
+            raise WizError(f"{cls.name}: parameter {p.name!r} names undeclared action(s) {bad}")
         if p.default is not None:
             p.convert(p.default, cls.name)  # catch bad defaults at import time
     other = _REGISTRY.get(cls.name)

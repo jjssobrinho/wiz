@@ -152,8 +152,9 @@ def test_configure_errors(kwargs, msg):
 
 
 def test_param_types():
-    assert Param("e", "expr").convert("offset / 2 + 1") == "offset / 2 + 1"
-    with pytest.raises(WizError, match="invalid expression"):
+    e = Param("e", "expr").convert("offset / 2 + 1")
+    assert e.source == "offset / 2 + 1" and e.names == ("offset",)
+    with pytest.raises(WizError, match="invalid syntax"):
         Param("e", "expr").convert("offset +", "m")
     with pytest.raises(WizError, match="not one of"):
         Param("mode", "str", choices=("a", "b")).convert("c", "m")
@@ -169,8 +170,10 @@ def test_describe_is_json_serializable():
     assert d["name"] == "test_scale" and d["trace_behavior"] == "1:1"
     assert d["requires_gathers"] is False and d["is_source"] is False
     assert d["help"].startswith("Multiply samples")
+    assert d["actions"] == []
     assert d["params"][0] == {"name": "factor", "type": "float", "default": None,
-                              "required": True, "choices": None, "help": "multiplier"}
+                              "required": True, "choices": None, "help": "multiplier",
+                              "actions": None}
 
 
 def test_registry():
@@ -253,7 +256,7 @@ def test_bad_output_names_module():
             raise ValueError("kaput")
             yield
 
-    with pytest.raises(WizError, match=r"step 2 \(test_scale\) failed on gather \(1,\): "
+    with pytest.raises(WizError, match=r"step 2 \(test_scale\): failed on gather \(1,\): "
                                        r"ValueError: kaput"):
         run_quiet(Flow([Synth(), Boom(factor=1)]))
 

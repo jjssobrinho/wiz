@@ -1,0 +1,450 @@
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from wiz import WizError
+from wiz.cli import main
+from wiz.expr import Expr
+from wiz.job import build_flow, load_job, parse_job
+from wiz.runtime import (Gather, JobError, Module, Param, StreamInfo,
+                         register_module)
+
+DEMO = """\
+# demo.job
+in         file=marm.wiz select=range(tracf, 1, 120, 10)
+sort       keys=fldr,offset
+attributes add name=wb_twt units=ms expr="1000*sqrt((2*450)**2 + offset**2)/1500"
+qcamp      from=wb_twt to=wb_twt+400 out=rms_wb
+list       keys=fldr,offset,wb_twt,rms_wb every=24
+out        file=marm_qc.wiz
+"""
+
+
+# ----------------------------------------------------------------------------
+# test-only modules, named like the real ones but kept out of the global registry
+# ----------------------------------------------------------------------------
+class In(Module):
+    """Synthetic input: 3 shots x 8 traces, in disk order."""
+    name = "in"
+    is_source = True
+    trace_behavior = "generating"
+    params = (Param("file", "path", required=True), Param("select", "selector"))
+
+    def validate(self, info):
+        return StreamInfo(nt=400, dt=4.0, t0=0.0, sort_keys=None, grouped=False,
+                          attributes={"fldr": {"type": "i32"}, "tracf": {"type": "i32"},
+                                      "offset": {"type": "f32", "units": "m"}})
+
+    def generate(self):
+        for k in range(3):
+            n = 8
+            hdr = {"fldr": np.full(n, k + 1, np.int32),
+                   "tracf": np.arange(1, n + 1, dtype=np.int32),
+                   "offset": (np.arange(n, dtype=np.float32)[::-1] * 100)}
+            yield Gather(None, hdr, np.ones((n, 400), np.float32))
+
+
+class Sort(Module):
+    name = "sort"
+    trace_behavior = "barrier"
+    params = (Param("keys", "keys", required=True),)
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.buf = []
+
+    def validate(self, info):
+        self.require_attributes(info, self.values["keys"], param="keys")
+        return info.replace(sort_keys=self.values["keys"], grouped=True)
+
+    def process(self, gather):
+        self.buf.append(gather)
+        return ()
+
+    def finish(self):
+        keys = self.values["keys"]
+        hdr = {k: np.concatenate([g.headers[k] for g in self.buf]) for k in self.buf[0].headers}
+        data = np.concatenate([g.data for g in self.buf])
+        order = np.lexsort([hdr[k] for k in reversed(keys)])
+        hdr = {k: v[order] for k, v in hdr.items()}
+        data = data[order]
+        first = hdr[keys[0]]
+        bounds = np.flatnonzero(np.diff(first)) + 1
+        for idx in np.split(np.arange(len(first)), bounds):
+            yield Gather((first[idx[0]].item(),), {k: v[idx] for k, v in hdr.items()}, data[idx])
+
+
+class Attributes(Module):
+    name = "attributes"
+    actions = ("add", "delete")
+    params = (
+        Param("name", "str", required=True, actions=("add",)),
+        Param("units", "str", actions=("add",)),
+        Param("expr", "expr", required=True, actions=("add",)),
+        Param("names", "keys", required=True, actions=("delete",)),
+    )
+
+    def validate(self, info):
+        out = info.replace()
+        if self.action == "add":
+            spec = {"type": "f32"}
+            if self.values["units"]:
+                spec["units"] = self.values["units"]
+            out.attributes[self.values["name"]] = spec
+        else:
+            self.require_attributes(info, self.values["names"], param="names")
+            for n in self.values["names"]:
+                del out.attributes[n]
+        return out
+
+    def process(self, g):
+        if self.action == "add":
+            g.headers[self.values["name"]] = self.values["expr"].evaluate(
+                g.headers, g.ntr).astype(np.float32)
+        else:
+            for n in self.values["names"]:
+                del g.headers[n]
+        yield g
+
+
+class Qcamp(Module):
+    name = "qcamp"
+    params = (Param("from", "expr", required=True), Param("to", "expr", required=True),
+              Param("out", "str", required=True))
+
+    def validate(self, info):
+        self.dt = info.dt
+        out = info.replace()
+        out.attributes[self.values["out"]] = {"type": "f32"}
+        return out
+
+    def process(self, g):
+        t0 = self.values["from"].evaluate(g.headers, g.ntr)
+        t1 = self.values["to"].evaluate(g.headers, g.ntr)
+        t = np.arange(g.nt) * self.dt
+        win = (t >= t0[:, None]) & (t <= t1[:, None])
+        rms = np.sqrt((g.data ** 2 * win).sum(1) / np.maximum(win.sum(1), 1))
+        g.headers[self.values["out"]] = rms.astype(np.float32)
+        yield g
+
+
+class List(Module):
+    name = "list"
+    params = (Param("keys", "keys", required=True), Param("every", "int", default=1))
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.rows = []
+
+    def validate(self, info):
+        self.require_attributes(info, self.values["keys"], param="keys")
+        return info.replace()
+
+    def process(self, g):
+        for i in range(0, g.ntr, self.values["every"]):
+            self.rows.append(tuple(g.headers[k][i].item() for k in self.values["keys"]))
+        yield g
+
+
+class Out(Module):
+    name = "out"
+    params = (Param("file", "path", required=True),)
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.ntr = 0
+
+    def process(self, g):
+        self.ntr += g.ntr
+        yield g
+
+
+MODULES = {c.name: c for c in (In, Sort, Attributes, Qcamp, List, Out)}
+
+
+def build(text, path="demo.job", **kw):
+    return build_flow(parse_job(text, path), path, MODULES, **kw)
+
+
+def error(text, path="demo.job"):
+    with pytest.raises(JobError) as ei:
+        build(text, path).validate()
+    return str(ei.value)
+
+
+def col(line: str, sub: str) -> int:
+    return line.index(sub) + 1
+
+
+# ----------------------------------------------------------------------------
+# the demo job
+# ----------------------------------------------------------------------------
+def test_demo_parses_and_validates():
+    flow = build(DEMO)
+    assert [m.label for m in flow.modules] == [
+        "in", "sort", "attributes add", "qcamp", "list", "out"]
+    src, srt, attr, qc, lst, out = flow.modules
+    assert src.values == {"file": Path("marm.wiz"), "select": "range(tracf, 1, 120, 10)"}
+    assert srt.values == {"keys": ["fldr", "offset"]}
+    assert attr.values["expr"] == Expr("1000*sqrt((2*450)**2 + offset**2)/1500")
+    assert attr.values["names"] is None
+    assert qc.values["to"].names == ("wb_twt",)
+    assert lst.values == {"keys": ["fldr", "offset", "wb_twt", "rms_wb"], "every": 24}
+
+    infos = flow.validate()
+    assert not infos[0].grouped and infos[1].grouped
+    assert infos[1].sort_keys == ["fldr", "offset"]
+    assert infos[2].attributes["wb_twt"] == {"type": "f32", "units": "ms"}
+    assert list(infos[-1].attributes) == ["fldr", "tracf", "offset", "wb_twt", "rms_wb"]
+    assert src.origin.line == 2 and qc.origin.line == 5
+
+
+def test_demo_runs():
+    flow = build(DEMO.replace("every=24", "every=4"))
+    stats = flow.run(progress_interval=1e9)
+    lst, out = flow.modules[4], flow.modules[5]
+    assert out.ntr == 24 and stats[1].gathers_out == 3
+    assert lst.rows[0][:2] == (1, 0.0)            # sorted by fldr, offset
+    wb = 1000 * np.sqrt(900.0 ** 2) / 1500
+    assert lst.rows[0][2] == pytest.approx(wb)
+    assert lst.rows[0][3] == pytest.approx(1.0)   # rms of a window of ones
+
+
+# ----------------------------------------------------------------------------
+# syntax
+# ----------------------------------------------------------------------------
+def test_comments_blanks_and_continuation():
+    text = ('\n'
+            '   # only a comment\n'
+            'in file=a.wiz   # trailing comment\n'
+            'list keys=fldr,offset\\\n'     # backslash glued to a bare value
+            '  every=2 \\   # comment after continuation\n'
+            '     tag=x\n')
+    steps = parse_job(text, "t.job")
+    assert [s.module for s in steps] == ["in", "list"]
+    assert steps[0].params["file"].text == "a.wiz"
+    lst = steps[1]
+    assert lst.params["keys"].text == "fldr,offset"
+    assert (lst.line, lst.col) == (4, 1)
+    # tokens after a continuation keep their own physical positions
+    ev, tag = lst.params["every"], lst.params["tag"]
+    assert (ev.key_line, ev.key_col, ev.line, ev.col) == (5, 3, 5, 9)
+    assert (tag.key_line, tag.key_col, tag.line, tag.col) == (6, 6, 6, 10)
+
+
+def test_quotes_and_parentheses():
+    text = r'm a="x # not a comment" b="say \"hi\" \\ ok" c=f(a, g(b, c)) d="" e=(1)'
+    p = parse_job(text)[0].params
+    assert p["a"].text == "x # not a comment" and p["a"].quoted
+    assert p["b"].text == r'say "hi" \ ok'
+    assert p["c"].text == "f(a, g(b, c))" and not p["c"].quoted
+    assert p["d"].text == "" and p["d"].quoted
+    assert p["e"].text == "(1)"
+    assert p["c"].col == col(text, "f(a")
+
+
+def test_backslash_inside_quotes_is_literal_unless_escaping():
+    p = parse_job(r'm path="C:\data\x.su"')[0].params
+    assert p["path"].text == r"C:\data\x.su"
+
+
+@pytest.mark.parametrize("line, sub, msg", [
+    ("in file= x.wiz", "file", "missing value for 'file'; write file=value with no spaces"),
+    ("in file=", "file", "missing value for 'file'"),
+    ("in file =x.wiz", "=", "space before '=': write file=value with no spaces"),
+    ("in a=1 =x", "=x", "missing parameter name before '='"),
+    ("in 1x=2", "1x", "invalid parameter name '1x'"),
+    ('in file=a"b"', '"', "quote inside an unquoted value; quote the whole value"),
+    ('in file="a"b', 'b', "unexpected text after closing quote"),
+    ('in file="abc', '"', "unterminated string"),
+    ("in select=range(a, (b, 1)", "(a", "unclosed '('"),
+    ("in select=a)", ")", "unbalanced ')'"),
+    ("in a=1 b=2 a=3", "a=3", "parameter 'a' given twice (first at line 2, col 4)"),
+    ("in add more x=1", "more", "unexpected word 'more'; parameters are written key=value"),
+    ("in x=1 add", "add", "unexpected word 'add'"),
+    ('in "quoted"', '"', "unexpected quoted string"),
+    ("in x=1 \\ y=2", "\\", "unexpected '\\'"),
+    ("in fi-le=x", "fi-le", "invalid parameter name 'fi-le'"),
+    ("in f(x) y=1", "f(x)", "expected a name or key=value"),
+    ("x=1", "x", "a statement must start with a module name"),
+])
+def test_syntax_errors(line, sub, msg):
+    with pytest.raises(JobError) as ei:
+        parse_job("# header\n" + line, "t.job")
+    e = ei.value
+    assert (e.line, e.col) == (2, col(line, sub)), str(e)
+    assert msg in str(e)
+    assert str(e).startswith(f"t.job:2:{col(line, sub)}: ")
+
+
+def test_syntax_error_names_module():
+    with pytest.raises(JobError, match=r"^t.job:1:4: in: missing value"):
+        parse_job("in file=", "t.job")
+
+
+def test_empty_job():
+    assert parse_job("# nothing\n\n") == []
+    with pytest.raises(WizError, match="flow is empty"):
+        build("# nothing\n").validate()
+
+
+# ----------------------------------------------------------------------------
+# building: modules, actions, parameters
+# ----------------------------------------------------------------------------
+def test_unknown_parameter_with_suggestion():
+    text = DEMO.replace("from=wb_twt", "form=wb_twt")
+    line = text.splitlines()[4]
+    msg = error(text)
+    assert msg.startswith(f"demo.job:5:{col(line, 'form')}: qcamp: unknown parameter "
+                          f"'form' (did you mean 'from'?)")
+
+
+def test_unknown_module_with_suggestion():
+    msg = error(DEMO.replace("sort       keys", "srot       keys"))
+    assert msg == "demo.job:3:1: unknown module 'srot' (did you mean 'sort'?)"
+
+
+def test_missing_required_parameter_points_at_module():
+    msg = error("in file=a\n  qcamp from=1 to=2")
+    assert msg == "demo.job:2:3: qcamp: missing required parameter 'out'"
+
+
+def test_bad_value_points_at_value():
+    text = "in file=a\nlist keys=fldr every=lots"
+    assert error(text).startswith(
+        f"demo.job:2:{col(text.splitlines()[1], 'lots')}: list: parameter 'every': "
+        f"expected an integer, got 'lots'")
+
+
+def test_actions():
+    base = "in file=a\n"
+    assert error(base + "attributes name=x expr=1") == \
+        "demo.job:2:1: attributes: missing action, expected one of add, delete"
+    msg = error(base + "attributes ad name=x expr=1")
+    assert msg.startswith("demo.job:2:12: attributes: unknown action 'ad' (did you mean 'add'?)")
+    assert error(base + "sort byfldr keys=fldr") == \
+        "demo.job:2:6: sort: unexpected word 'byfldr'; parameters are written key=value"
+    line = "attributes delete names=tracf units=ms"
+    assert error(base + line) == (f"demo.job:2:{col(line, 'units')}: attributes: "
+                                  f"parameter 'units' is not used by 'attributes delete'")
+    assert error(base + "attributes delete") == \
+        "demo.job:2:1: attributes: missing required parameter 'names' for 'attributes delete'"
+    flow = build(base + "attributes delete names=tracf")
+    assert "tracf" not in flow.validate()[-1].attributes
+
+
+def test_unsafe_expression_column_inside_value():
+    for line, quoted in [('attributes add name=x expr="offset + __import__(\'os\')"', True),
+                         ("attributes add name=x expr=offset+open(1)", False)]:
+        text = "in file=a\n" + line
+        bad = "__import__" if quoted else "open"
+        msg = error(text)
+        assert msg.startswith(f"demo.job:2:{col(line, bad)}: attributes: parameter 'expr': ")
+        assert "unknown function" in msg or "not allowed" in msg
+
+
+def test_validation_errors_point_at_job_positions():
+    # qcamp before wb_twt exists: the expression check points at from='s value
+    text = "in file=a\nsort keys=fldr\nqcamp from=wb_twt to=wb_twt+400 out=rms"
+    line = text.splitlines()[2]
+    assert error(text) == (f"demo.job:3:{col(line, 'wb_twt')}: qcamp: parameter 'from': "
+                           f"unknown attribute(s) wb_twt; the input stream has: fldr, "
+                           f"offset, tracf")
+    # module-level require_attributes(param=...) points at the value too
+    text = "in file=a\nlist keys=fldr,cdp"
+    assert error(text).startswith(f"demo.job:2:{col(text.splitlines()[1], 'fldr,cdp')}: "
+                                  f"list: parameter 'keys': unknown attribute(s) cdp")
+
+
+def test_runtime_errors_point_at_module():
+    class Boom(Out):
+        def process(self, g):
+            raise ValueError("kaput")
+
+    flow = build_flow(parse_job("in file=a\n   out file=b"), "x.job", {**MODULES, "out": Boom})
+    with pytest.raises(JobError, match=r"^x.job:2:4: out: failed: ValueError: kaput|"
+                                       r"^x.job:2:4: out: failed on gather None"):
+        flow.run(progress_interval=1e9)
+
+
+def test_path_relative_to_job_directory(tmp_path):
+    jobdir = tmp_path / "jobs"
+    jobdir.mkdir()
+    (jobdir / "x.job").write_text("in file=../data/marm.wiz\nout file=/abs/out.wiz\n")
+    flow = load_job(jobdir / "x.job", MODULES)
+    assert flow.modules[0].values["file"] == jobdir.resolve() / "../data/marm.wiz"
+    assert flow.modules[1].values["file"] == Path("/abs/out.wiz")
+
+
+def test_missing_job_file(tmp_path):
+    with pytest.raises(WizError, match="cannot read job file"):
+        load_job(tmp_path / "nope.job", MODULES)
+
+
+# ----------------------------------------------------------------------------
+# CLI (modules registered globally under tjob_* names)
+# ----------------------------------------------------------------------------
+for _cls in (In, Sort, Attributes, Qcamp, List, Out):
+    register_module(type(f"Tjob{_cls.__name__}", (_cls,), {"name": f"tjob_{_cls.name}"}))
+
+CLI_JOB = """\
+tjob_in    file=marm.wiz
+tjob_sort  keys=fldr,offset
+tjob_attributes add name=wb_twt units=ms expr="1000*sqrt(900**2 + offset**2)/1500"
+tjob_qcamp from=wb_twt to=wb_twt+400 out=rms_wb
+tjob_out   file=out.wiz
+"""
+
+
+def test_cli_run_writes_log(tmp_path, capsys):
+    job = tmp_path / "demo.job"
+    job.write_text(CLI_JOB)
+    assert main(["run", str(job)]) == 0
+    err = capsys.readouterr().err
+    assert "flow done" in err and "tjob_qcamp" in err
+    log = (tmp_path / "demo.log").read_text()
+    assert str(job.resolve()) in log and "| tjob_sort  keys=fldr,offset" in log
+    assert "flow done" in log
+
+
+def test_cli_dry_run(tmp_path, capsys):
+    job = tmp_path / "demo.job"
+    job.write_text(CLI_JOB)
+    assert main(["run", str(job), "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert f"{job}: 5 steps, valid" in out
+    assert "[1] tjob_in file=" in out and "(line 1)" in out
+    assert "[2] tjob_sort keys=fldr,offset  (line 2)" in out
+    # blanks inside parentheses need no quotes, so the value is written back bare
+    assert ('[3] tjob_attributes add name=wb_twt units=ms '
+            'expr=1000*sqrt(900**2 + offset**2)/1500') in out
+    assert "sort unknown  grouped no" in out
+    assert "sort fldr,offset  grouped yes" in out
+    assert "+wb_twt(f32)" in out and "+rms_wb(f32)" in out
+    assert "nt 400  dt 4 ms  t0 0 ms" in out
+    assert not (tmp_path / "demo.log").exists()
+
+
+def test_cli_job_error_shows_caret(tmp_path, capsys):
+    job = tmp_path / "bad.job"
+    job.write_text("tjob_in file=a\ntjob_qcamp form=1 to=2 out=x\n")
+    assert main(["run", str(job)]) == 1
+    err = capsys.readouterr().err.splitlines()
+    assert err[0].startswith(f"{job}:2:12: tjob_qcamp: unknown parameter 'form' "
+                             f"(did you mean 'from'?)")
+    assert err[1] == "    tjob_qcamp form=1 to=2 out=x"
+    assert err[2] == "    " + " " * 11 + "^"
+
+
+def test_cli_modules(capsys):
+    assert main(["modules"]) == 0
+    out = capsys.readouterr().out
+    assert any(l.startswith("tjob_attributes") and "add|delete" in l for l in out.splitlines())
+    assert main(["modules", "tjob_attributes"]) == 0
+    d = json.loads(capsys.readouterr().out)
+    assert d["name"] == "tjob_attributes" and d["actions"] == ["add", "delete"]
+    assert {p["name"]: p["actions"] for p in d["params"]}["names"] == ["delete"]
+    assert main(["modules", "tjob_attribute"]) == 1
+    assert "did you mean 'tjob_attributes'" in capsys.readouterr().err

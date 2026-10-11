@@ -1,0 +1,259 @@
+"""Job files: one module per line, compiled to a Flow.
+
+    # demo.job
+    in         file=marm.wiz select=range(tracf, 1, 120, 10)
+    sort       keys=fldr,offset
+    attributes add name=wb_twt units=ms expr="1000*sqrt((2*450)**2 + offset**2)/1500"
+
+Grammar:
+    statement := MODULE [ACTION] {KEY=VALUE}       one per logical line
+    VALUE     := "quoted"  (escapes: \\" and \\\\)
+               | bare      (no spaces, except inside balanced parentheses)
+    '#' starts a comment (outside quotes); a trailing '\\' continues the line.
+    ACTION is allowed only for modules that declare actions.
+
+parse_job() handles syntax only; build_flow() looks modules up and configures
+them; load_job() does both for a file. All errors are JobErrors pointing at
+file:line:col.
+"""
+from __future__ import annotations
+
+import difflib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Mapping
+
+from .dataset import WizError
+from .runtime import Flow, Module, list_modules
+from .runtime.errors import JobError, Origin, ParamError, RawValue
+
+_BLANK = " \t"
+
+
+@dataclass
+class Step:
+    """One parsed statement. Positions are 1-based (line, col)."""
+    module: str
+    line: int
+    col: int
+    action: str | None = None
+    action_pos: tuple[int, int] | None = None
+    params: dict[str, RawValue] = field(default_factory=dict)
+
+
+# ----------------------------------------------------------------------------
+# syntax
+# ----------------------------------------------------------------------------
+class _Line:
+    """Scanner over one physical line; appends tokens for the current statement."""
+
+    def __init__(self, text: str, lineno: int, path: str, module: str | None):
+        self.s, self.n, self.lineno, self.path = text, len(text), lineno, path
+        self.module = module
+
+    def error(self, pos: int, msg: str) -> JobError:
+        return JobError(self.path, self.lineno, pos + 1, self.module, msg)
+
+    def rest_is_blank(self, pos: int) -> bool:
+        """True if only blanks or a comment follow pos."""
+        rest = self.s[pos:].lstrip(_BLANK)
+        return not rest or rest.startswith("#")
+
+    def scan(self, tokens: list) -> bool:
+        """Tokenize the line into tokens; return True if it ends with a continuation."""
+        s, n, i = self.s, self.n, 0
+        while True:
+            while i < n and s[i] in _BLANK:
+                i += 1
+            if i >= n or s[i] == "#":
+                return False
+            if s[i] == "\\":
+                if self.rest_is_blank(i + 1):
+                    return True
+                raise self.error(i, "unexpected '\\' (only allowed at the end of a line)")
+            if s[i] == '"':
+                raise self.error(i, 'unexpected quoted string; values are written key="..."')
+            if s[i] == "=":
+                raise self.error(i, "missing parameter name before '='")
+            start = i
+            while i < n and s[i] not in _BLANK and s[i] not in '=#"\\':
+                i += 1
+            word = s[start:i]
+            if i < n and s[i] == "=":
+                if not word.isidentifier():
+                    raise self.error(start, f"invalid parameter name {word!r}")
+                i = self.value(word, start, i + 1, tokens)
+                continue
+            if i < n and s[i] in '"\\' and not (s[i] == "\\" and self.rest_is_blank(i + 1)):
+                raise self.error(i, f"unexpected {s[i]!r} after {word!r}")
+            j = i
+            while j < n and s[j] in _BLANK:
+                j += 1
+            if j < n and s[j] == "=":
+                raise self.error(j, f"space before '=': write {word}=value with no spaces")
+            if not word.isidentifier():
+                raise self.error(start, f"unexpected {word!r}; expected a name or key=value")
+            tokens.append(("word", word, self.lineno, start + 1))
+            if self.module is None:
+                self.module = word
+
+    def value(self, key: str, key_pos: int, i: int, tokens: list) -> int:
+        """Read the value starting at i; return the position after it."""
+        s, n = self.s, self.n
+        if i >= n or s[i] in _BLANK or s[i] == "#":
+            hint = ""
+            if i < n and s[i] in _BLANK and not self.rest_is_blank(i):
+                hint = f"; write {key}=value with no spaces"
+            raise self.error(key_pos, f"missing value for {key!r}{hint}")
+        if s[i] == '"':
+            start, i, buf = i, i + 1, []
+            while i < n:
+                c = s[i]
+                if c == "\\" and i + 1 < n and s[i + 1] in '"\\':
+                    buf.append(s[i + 1])
+                    i += 2
+                elif c == '"':
+                    break
+                else:
+                    buf.append(c)
+                    i += 1
+            else:
+                raise self.error(start, "unterminated string (quoted values cannot "
+                                        "span lines)")
+            i += 1
+            if i < n and s[i] not in _BLANK and s[i] != "#" and not (
+                    s[i] == "\\" and self.rest_is_blank(i + 1)):
+                raise self.error(i, "unexpected text after closing quote; "
+                                    "quote the whole value")
+            text, quoted = "".join(buf), True
+        else:
+            start, opened = i, []
+            while i < n:
+                c = s[i]
+                if c in _BLANK and not opened:
+                    break
+                if c == "#" or (c == "\\" and not opened and self.rest_is_blank(i + 1)):
+                    break
+                if c == '"':
+                    raise self.error(i, "quote inside an unquoted value; quote the whole value")
+                if c == "(":
+                    opened.append(i)
+                elif c == ")":
+                    if not opened:
+                        raise self.error(i, "unbalanced ')'")
+                    opened.pop()
+                i += 1
+            if opened:
+                raise self.error(opened[-1], "unclosed '(' (values cannot span lines)")
+            text, quoted = s[start:i], False
+        tokens.append(("param", key, RawValue(text, self.lineno, start + 1, quoted,
+                                              self.lineno, key_pos + 1)))
+        return i
+
+
+def parse_job(text: str, path: str = "<job>") -> list[Step]:
+    """Parse job text into Steps (syntax only; modules are not looked up)."""
+    steps: list[Step] = []
+    tokens: list = []
+    module = None
+    for lineno, line in enumerate(text.splitlines(), 1):
+        cont = _Line(line, lineno, path, module).scan(tokens)
+        module = next((t[1] for t in tokens if t[0] == "word"), None) if tokens else None
+        if tokens and not cont:
+            steps.append(_statement(tokens, path))
+            tokens, module = [], None
+    if tokens:
+        steps.append(_statement(tokens, path))
+    return steps
+
+
+def _statement(tokens: list, path: str) -> Step:
+    first = tokens[0]
+    if first[0] != "word":
+        rv = first[2]
+        raise JobError(path, rv.key_line, rv.key_col, None,
+                       "a statement must start with a module name")
+    step = Step(first[1], first[2], first[3])
+    for tok in tokens[1:]:
+        if tok[0] == "word":
+            if step.action is None and not step.params:
+                step.action, step.action_pos = tok[1], (tok[2], tok[3])
+                continue
+            raise JobError(path, tok[2], tok[3], step.module,
+                           f"unexpected word {tok[1]!r}; parameters are written key=value")
+        key, rv = tok[1], tok[2]
+        if key in step.params:
+            prev = step.params[key]
+            raise JobError(path, rv.key_line, rv.key_col, step.module,
+                           f"parameter {key!r} given twice (first at line {prev.key_line}, "
+                           f"col {prev.key_col})")
+        step.params[key] = rv
+    return step
+
+
+# ----------------------------------------------------------------------------
+# building flows
+# ----------------------------------------------------------------------------
+def build_flow(steps: list[Step], path: str = "<job>",
+               modules: Mapping[str, type[Module]] | None = None,
+               base_dir=None) -> Flow:
+    """Configure a Flow from parsed steps.
+
+    modules  name -> Module class; defaults to the global registry
+    base_dir directory that relative path parameters are resolved against
+    """
+    if modules is None:
+        modules = {cls.name: cls for cls in list_modules()}
+    flow = Flow()
+    for st in steps:
+        cls = modules.get(st.module)
+        if cls is None:
+            close = difflib.get_close_matches(st.module, modules, n=1)
+            hint = f" (did you mean {close[0]!r}?)" if close else ""
+            raise JobError(path, st.line, st.col, None, f"unknown module {st.module!r}{hint}")
+        _check_action(cls, st, path)
+        origin = Origin(path, st.line, st.col, dict(st.params))
+        try:
+            m = cls(st.action, base_dir=base_dir,
+                    **{k: v.text for k, v in st.params.items()})
+        except ParamError as e:
+            line, col = origin.locate(e)
+            raise JobError(path, line, col, st.module, e.msg) from None
+        except WizError as e:
+            msg = str(e)
+            if msg.startswith(f"{st.module}: "):
+                msg = msg[len(st.module) + 2:]
+            raise JobError(path, st.line, st.col, st.module, msg) from None
+        m.origin = origin
+        flow.add(m)
+    return flow
+
+
+def _check_action(cls: type[Module], st: Step, path: str) -> None:
+    if not cls.actions:
+        if st.action is not None:
+            line, col = st.action_pos
+            raise JobError(path, line, col, st.module,
+                           f"unexpected word {st.action!r}; parameters are written key=value")
+        return
+    choices = ", ".join(cls.actions)
+    if st.action is None:
+        raise JobError(path, st.line, st.col, st.module,
+                       f"missing action, expected one of {choices}")
+    if st.action not in cls.actions:
+        close = difflib.get_close_matches(st.action, cls.actions, n=1)
+        hint = f" (did you mean {close[0]!r}?)" if close else ""
+        line, col = st.action_pos
+        raise JobError(path, line, col, st.module,
+                       f"unknown action {st.action!r}{hint}; actions are: {choices}")
+
+
+def load_job(path, modules: Mapping[str, type[Module]] | None = None) -> Flow:
+    """Read, parse and configure a job file. Relative paths resolve against its directory."""
+    p = Path(path)
+    try:
+        text = p.read_text()
+    except OSError as e:
+        raise WizError(f"cannot read job file {p}: {e.strerror or e}") from None
+    return build_flow(parse_job(text, str(path)), str(path), modules,
+                      base_dir=p.resolve().parent)
