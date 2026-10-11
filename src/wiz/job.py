@@ -10,6 +10,8 @@ Grammar:
     VALUE     := "quoted"  (escapes: \\" and \\\\)
                | bare      (no spaces, except inside balanced parentheses)
     '#' starts a comment (outside quotes); a trailing '\\' continues the line.
+    $VAR and ${VAR} are replaced by environment variables before tokenizing
+    (not inside comments); $$ is a literal '$'; an undefined variable is an error.
     ACTION is allowed only for modules that declare actions. A key may be
     repeated only if its parameter is declared multiple=True.
 
@@ -20,6 +22,7 @@ file:line:col.
 from __future__ import annotations
 
 import difflib
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping
@@ -29,6 +32,8 @@ from .runtime import Flow, Module, list_modules
 from .runtime.errors import JobError, Origin, ParamError, RawValue
 
 _BLANK = " \t"
+_NAME_START = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_"
+_NAME_CHARS = _NAME_START + "0123456789"
 
 
 @dataclass
@@ -45,15 +50,78 @@ class Step:
 # ----------------------------------------------------------------------------
 # syntax
 # ----------------------------------------------------------------------------
+def expand_vars(line: str, env: Mapping[str, str], path: str = "<job>",
+                lineno: int = 1) -> tuple[str, list[int]]:
+    """Replace $VAR / ${VAR} in one physical line (comments are left alone).
+
+    Returns the expanded text and, for every expanded character, the 0-based
+    column it came from in the original line (characters of a substituted
+    value map to its '$'), so errors can still point into the file.
+    """
+    out: list[str] = []
+    cols: list[int] = []
+    i, n, quoted = 0, len(line), False
+    while i < n:
+        c = line[i]
+        if c == '"' and (i == 0 or line[i - 1] != "\\"):
+            quoted = not quoted
+        if c == "#" and not quoted:
+            out.append(line[i:])
+            cols.extend(range(i, n))
+            break
+        if c != "$":
+            out.append(c)
+            cols.append(i)
+            i += 1
+            continue
+        start = i
+        if i + 1 < n and line[i + 1] == "$":
+            out.append("$")
+            cols.append(start)
+            i += 2
+            continue
+        if i + 1 < n and line[i + 1] == "{":
+            close = line.find("}", i + 2)
+            if close < 0:
+                raise JobError(path, lineno, start + 1, None, "unterminated '${'")
+            name, i = line[i + 2:close], close + 1
+        else:
+            j = i + 1
+            while j < n and line[j] in _NAME_CHARS:
+                j += 1
+            name, i = line[i + 1:j], j
+        if not name or name[0] not in _NAME_START or any(ch not in _NAME_CHARS for ch in name):
+            raise JobError(path, lineno, start + 1, None,
+                           f"invalid variable reference {line[start:i] or '$'!r} "
+                           f"(write $$ for a literal '$')")
+        if name not in env:
+            raise JobError(path, lineno, start + 1, None,
+                           f"environment variable {name!r} is not defined")
+        value = env[name]
+        out.append(value)
+        cols.extend([start] * len(value))
+    return "".join(out), cols
+
+
 class _Line:
     """Scanner over one physical line; appends tokens for the current statement."""
 
-    def __init__(self, text: str, lineno: int, path: str, module: str | None):
+    def __init__(self, text: str, lineno: int, path: str, module: str | None,
+                 colmap: list[int] | None = None):
         self.s, self.n, self.lineno, self.path = text, len(text), lineno, path
         self.module = module
+        self.colmap = colmap
+
+    def col(self, pos: int) -> int:
+        """1-based column in the original line for position pos of the scanned text."""
+        if self.colmap is None:
+            return pos + 1
+        if pos < len(self.colmap):
+            return self.colmap[pos] + 1
+        return (self.colmap[-1] + 2) if self.colmap else 1
 
     def error(self, pos: int, msg: str) -> JobError:
-        return JobError(self.path, self.lineno, pos + 1, self.module, msg)
+        return JobError(self.path, self.lineno, self.col(pos), self.module, msg)
 
     def rest_is_blank(self, pos: int) -> bool:
         """True if only blanks or a comment follow pos."""
@@ -94,7 +162,7 @@ class _Line:
                 raise self.error(j, f"space before '=': write {word}=value with no spaces")
             if not word.isidentifier():
                 raise self.error(start, f"unexpected {word!r}; expected a name or key=value")
-            tokens.append(("word", word, self.lineno, start + 1))
+            tokens.append(("word", word, self.lineno, self.col(start)))
             if self.module is None:
                 self.module = word
 
@@ -147,18 +215,26 @@ class _Line:
             if opened:
                 raise self.error(opened[-1], "unclosed '(' (values cannot span lines)")
             text, quoted = s[start:i], False
-        tokens.append(("param", key, RawValue(text, self.lineno, start + 1, quoted,
-                                              self.lineno, key_pos + 1)))
+        tokens.append(("param", key, RawValue(text, self.lineno, self.col(start), quoted,
+                                              self.lineno, self.col(key_pos))))
         return i
 
 
-def parse_job(text: str, path: str = "<job>") -> list[Step]:
-    """Parse job text into Steps (syntax only; modules are not looked up)."""
+def parse_job(text: str, path: str = "<job>",
+              env: Mapping[str, str] | None = None) -> list[Step]:
+    """Parse job text into Steps (syntax only; modules are not looked up).
+
+    env supplies $VAR values (default: os.environ).
+    """
+    env = os.environ if env is None else env
     steps: list[Step] = []
     tokens: list = []
     module = None
     for lineno, line in enumerate(text.splitlines(), 1):
-        cont = _Line(line, lineno, path, module).scan(tokens)
+        colmap = None
+        if "$" in line:
+            line, colmap = expand_vars(line, env, path, lineno)
+        cont = _Line(line, lineno, path, module, colmap).scan(tokens)
         module = next((t[1] for t in tokens if t[0] == "word"), None) if tokens else None
         if tokens and not cont:
             steps.append(_statement(tokens, path))

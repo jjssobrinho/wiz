@@ -457,3 +457,67 @@ def test_cli_modules(capsys):
     assert {p["name"]: p["actions"] for p in d["params"]}["names"] == ["delete"]
     assert main(["modules", "tjob_attribute"]) == 1
     assert "did you mean 'tjob_attributes'" in capsys.readouterr().err
+
+
+# ----------------------------------------------------------------------------
+# environment variables
+# ----------------------------------------------------------------------------
+def test_env_expansion():
+    env = {"DATA": "/data/marm.wiz", "N": "3", "SP": "a b"}
+    steps = parse_job('in file=$DATA select=list(fldr, ${N}, 4)  # $UNDEFINED in a comment\n'
+                      'out file="$SP/x$$.wiz" tag=${N}0\n', "t.job", env)
+    assert steps[0].params["file"][0].text == "/data/marm.wiz"
+    assert steps[0].params["select"][0].text == "list(fldr, 3, 4)"
+    assert steps[1].params["file"][0].text == "a b/x$.wiz"
+    assert steps[1].params["tag"][0].text == "30"
+
+
+def test_env_expansion_keeps_file_columns():
+    env = {"LONG": "/a/very/long/path/to/data.wiz"}
+    line = "in file=$LONG every=x y=1"
+    with pytest.raises(JobError) as ei:
+        parse_job("in file=$LONG bad = 1", "t.job", env)
+    assert ei.value.col == len("in file=$LONG bad ") + 1        # the '=' in the file
+    steps = parse_job(line, "t.job", env)
+    assert steps[0].params["every"][0].key_col == line.index("every") + 1
+    assert steps[0].params["file"][0].col == line.index("$LONG") + 1
+
+
+@pytest.mark.parametrize("line, col, msg", [
+    ("in file=$NOPE", 9, "environment variable 'NOPE' is not defined"),
+    ("in file=${NOPE}/x", 9, "environment variable 'NOPE' is not defined"),
+    ("in file=${DATA", 9, "unterminated '${'"),
+    ("in file=$1", 9, "invalid variable reference '$1'"),
+    ("in file=${1x}", 9, "invalid variable reference '${1x}'"),
+])
+def test_env_expansion_errors(line, col, msg):
+    with pytest.raises(JobError) as ei:
+        parse_job(line, "t.job", {"DATA": "d"})
+    assert (ei.value.line, ei.value.col) == (1, col)
+    assert msg in str(ei.value)
+
+
+def test_env_expansion_from_os_environ(tmp_path, monkeypatch):
+    monkeypatch.setenv("WIZ_JOB_DIR", str(tmp_path / "sub"))
+    job = tmp_path / "x.job"
+    job.write_text("in file=$WIZ_JOB_DIR/a.wiz\nout file=${WIZ_JOB_DIR}/b.wiz\n")
+    flow = load_job(job, MODULES)
+    assert flow.modules[0].values["file"] == tmp_path / "sub" / "a.wiz"
+    monkeypatch.delenv("WIZ_JOB_DIR")
+    with pytest.raises(JobError, match="x.job:1:9: environment variable 'WIZ_JOB_DIR'"):
+        load_job(job, MODULES)
+
+
+def test_readme_module_reference_is_current():
+    """README's module reference must match `wiz modules --markdown`."""
+    from pathlib import Path
+
+    import wiz.modules  # noqa: F401
+    from wiz.cli import module_reference
+    from wiz.runtime import list_modules
+
+    readme = (Path(__file__).resolve().parent.parent / "README.md").read_text()
+    section = readme.split("<!-- modules:begin -->\n")[1].split("<!-- modules:end -->")[0]
+    builtin = [c for c in list_modules() if c.__module__.startswith("wiz.modules.")]
+    assert section == module_reference(builtin), \
+        "README module reference is stale: regenerate with `wiz modules --markdown`"

@@ -1,0 +1,15 @@
+# Water-bottom amplitude QC on a Marmousi-style SU file.
+#
+#   WIZ_TEST_SU=/data/marm.su TMP=/tmp/qc wiz run examples/marmousi_qc.job
+#
+# Keeps every 10th channel, sorts into shot gathers by offset, models the
+# water-bottom two-way time for a 450 m deep, 1500 m/s water layer, measures the
+# RMS amplitude in a window around it and writes a QC dataset plus a CSV summary.
+# Quote values whose variables may contain spaces, e.g. file="$TMP/rms.csv".
+
+in         file=$WIZ_TEST_SU select=range(tracf, 1, 9999, 10)
+sort       keys=fldr,offset
+attributes add name=wb_twt units=ms expr="1000*sqrt((2*450)**2 + offset**2)/1500"
+qcamp      from=wb_twt-50 to=wb_twt+150 out=rms_wb summary=$TMP/rms.csv
+list       keys=fldr,offset,wb_twt,rms_wb gathers=true
+out        file=$TMP/marm_qc.wiz

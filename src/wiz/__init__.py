@@ -2,7 +2,7 @@
 from .dataset import DTYPES, WIZ_VERSION, Dataset, DatasetWriter, WizError
 from .su import su2wiz, wiz2su
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 
 def open(path, mode: str = "r") -> Dataset:  # noqa: A001

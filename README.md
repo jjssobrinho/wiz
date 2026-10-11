@@ -2,93 +2,176 @@
 
 Seismic processing framework built around the **wiz** trace format: SU/SEG-Y-like
 traces with a columnar header store, so attributes can be added or removed
-without rewriting the data. Format details: [docs/SPEC.md](docs/SPEC.md).
+without rewriting the data. Format details: [docs/SPEC.md](docs/SPEC.md);
+changes: [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
-Status: format library, SU conversion, flow runtime and job files and the `in`, `out`, `sort`, `attributes`, `list` and `qcamp` modules.
+Status (0.2.0): format library, SU conversion, a streaming flow runtime driven by
+job files, and the modules `in`, `out`, `sort`, `attributes`, `list` and `qcamp`.
 
 ## Install
 
 ```bash
 pip install -e ".[test]"
 pytest                                   # synthetic tests
-WIZ_TEST_SU=/path/to/shots.su pytest     # plus byte-identical round trip on real data
+WIZ_TEST_SU=/path/to/shots.su pytest     # plus real-data tests (SU round trip, example job)
 ```
 
 ## Command line
 
 ```bash
-wiz su2wiz marm.su marm.wiz
-wiz info marm.wiz
-wiz wiz2su marm.wiz marm_back.su      # --big-endian for XDR output
-```
+wiz su2wiz marm.su marm.wiz             # convert (byte-identical round trip back to SU)
+wiz info marm.wiz                       # describe a dataset
+wiz wiz2su marm.wiz marm_back.su        # --big-endian for XDR output
 
-## Job files
+wiz run job.job [--dry-run]             # run a job file (see below)
+wiz modules [NAME] [--markdown]         # list modules, describe one (JSON), or print the reference
 
-A job (`*.job`) lists one module per line; `wiz run` validates the whole flow
-before reading any data, then streams gathers through it.
-
-```
-# demo.job
-in         file=marm.wiz select=range(tracf, 1, 120, 10)
-sort       keys=fldr,offset
-attributes add name=wb_twt units=ms expr="1000*sqrt((2*450)**2 + offset**2)/1500"
-qcamp      from=wb_twt to=wb_twt+400 out=rms_wb
-out        file=marm_qc.wiz
-```
-
-* `module [action] key=value ...`; the action word only for modules that declare actions.
-* Values are bare (no spaces, except inside balanced parentheses) or `"quoted"`
-  (`\"` and `\\` escape). `#` starts a comment; a trailing `\` continues the line.
-* Relative file paths are resolved against the job file's directory.
-* `expr` values are safe arithmetic over attributes: numbers, names, `+ - * / ** %`,
-  comparisons, and `sqrt abs exp log sin cos tan arctan2 minimum maximum where
-  floor ceil round`. Nothing else is evaluated.
-
-```bash
-wiz run demo.job --dry-run   # validate; print each step and the stream after it
-wiz run demo.job             # run; progress on stderr, log in demo.log
-wiz modules                  # list modules;  wiz modules NAME  prints its descriptor (JSON)
-```
-
-Modules so far:
-
-* `in file=X [select=...] [chunk=1000]` reads a wiz dataset or an SU file (directly,
-  no temporary dataset). `select` takes `list(key, v1, v2, ...)` and
-  `range(key, min, max[, step])`; several selectors are ANDed (separate with `;` or
-  repeat `select=`). A dataset with `sorted_by` yields gathers on its first key;
-  otherwise fixed-size chunks.
-* `out file=X [format=wiz|su] [drop=a,b] [overwrite=true]` writes the stream and
-  passes it on. Keeps `wiz_id` and `sorted_by`, and records the job in the history.
-
-* `sort keys=cdp,-offset [scope=all|gather] [tmpdir=DIR]` (stable; `-` = descending;
-  the first key defines gathers). `scope=gather` reorders inside each gather, streaming.
-  A full sort right after `in` is fused into it by the flow planner (traces are read
-  in sorted order, nothing buffered); anywhere else it spills to a temporary dataset.
-
-* `attributes add name=N [type=f32] [units=U] (expr=E | value=X | file=F key=K) [overwrite=true]`,
-  `attributes delete names=a,b`, `attributes rename from=a to=b`. `file=` is a two-column
-  text file (key value, `#` comments), interpolated linearly at each trace's `key`,
-  constant beyond the ends.
-
-* `list keys=a,b [every=N] [gathers=true] [file=F]` prints aligned columns per trace,
-  or per gather (key, trace count, min/max of each key).
-* `qcamp from=E to=E out=NAME [summary=F.csv]` stores the RMS amplitude between two
-  times (ms; numbers, attributes or expressions, evaluated per trace) as an f32
-  attribute. Empty or inverted windows give NaN and a warning; `summary` writes one
-  CSV row per gather (key, ntr, mean/median RMS, NaN count).
-
-The same attribute actions work in place on a dataset (headers only; traces are not rewritten):
-
-```bash
+# headers only: nothing below reads or rewrites traces
+wiz list marm.wiz keys=fldr,offset,wb_twt select="list(fldr, 1, 2)"
 wiz attr add marm.wiz name=wb_twt units=ms expr="1000*sqrt((2*450)**2 + offset**2)/1500"
 wiz attr add marm.wiz name=wb_pick units=ms file=wb.txt key=offset
 wiz attr rename marm.wiz from=wb_pick to=wb_file
 wiz attr delete marm.wiz names=wb_file
-wiz list marm.wiz keys=fldr,offset,wb_twt select="list(fldr, 1, 2)"   # headers only, fast
 ```
 
-Errors point at the file position, e.g.
-`demo.job:5:12: qcamp: unknown parameter 'form' (did you mean 'from'?)`.
+`wiz list` and `wiz attr` take the same parameters as the `list` and `attributes`
+modules below (`wiz list` also takes `select=`). `wiz attr` edits columns in place,
+in chunks, and records a history entry.
+
+## Running jobs
+
+A job file lists one module per line. `wiz run` validates the whole flow before any
+trace is read (parameters, attribute names, expressions, sort order, gather
+requirements, output paths), then streams gathers through it one at a time.
+[examples/marmousi_qc.job](examples/marmousi_qc.job):
+
+```
+in         file=$WIZ_TEST_SU select=range(tracf, 1, 9999, 10)
+sort       keys=fldr,offset
+attributes add name=wb_twt units=ms expr="1000*sqrt((2*450)**2 + offset**2)/1500"
+qcamp      from=wb_twt-50 to=wb_twt+150 out=rms_wb summary=$TMP/rms.csv
+list       keys=fldr,offset,wb_twt,rms_wb gathers=true
+out        file=$TMP/marm_qc.wiz
+```
+
+```bash
+WIZ_TEST_SU=/data/marm.su TMP=/tmp/qc wiz run examples/marmousi_qc.job --dry-run
+WIZ_TEST_SU=/data/marm.su TMP=/tmp/qc wiz run examples/marmousi_qc.job
+```
+
+**Syntax**
+
+* `module [action] key=value ...` — the action word only for modules that declare
+  actions (`attributes add ...`).
+* Values are bare (no spaces, except inside balanced parentheses, so
+  `select=range(tracf, 1, 120, 10)` is one value) or `"double quoted"` (`\"` and
+  `\\` escape). `#` starts a comment; a trailing `\` continues the line.
+* `$VAR` and `${VAR}` are replaced by environment variables before tokenizing
+  (not inside comments); `$$` is a literal `$`; an undefined variable is an error.
+  Quote values whose variables may contain spaces: `file="$TMP/out.wiz"`.
+* Relative paths are resolved against the job file's directory.
+* `expr` values are safe arithmetic over attributes: numbers, attribute names,
+  `+ - * / ** %`, comparisons (true = 1), and `sqrt abs exp log sin cos tan arctan2
+  minimum maximum where floor ceil round`. Nothing else is evaluated.
+* Selectors: `list(key, v1, v2, ...)` and `range(key, min, max[, step])`; several
+  are ANDed (separate with `;` or repeat the parameter).
+
+**Running**
+
+* `--dry-run` validates only and prints each module with its configured parameters
+  and the stream after it (attributes, sort keys, grouped or not).
+* Progress goes to stderr at most every 2 s, followed by a summary table (gathers
+  and traces in/out and seconds per step). Both are also written to `<job>.log`
+  next to the job file, after a copy of the job text.
+* Gathers are runs of traces sharing the primary sort key. Modules that need them
+  (`sort scope=gather`, `list gathers=true`, `qcamp summary=`) refuse an unsorted
+  stream at validation, telling you to add a `sort`.
+* The planner rewrites the flow before validation: a full `sort` directly after `in`
+  is fused into it (`in` reads traces in sorted order; nothing is buffered). Any
+  other full sort spills to a temporary dataset (`tmpdir=`), removed afterwards.
+* `out` refuses to replace an existing output unless `overwrite=true`, writes
+  atomically, keeps `wiz_id` and the stream's sort order, and records the job file
+  and the full module list in the dataset history. A failed run leaves no output.
+* Errors point at the file position, e.g.
+  `demo.job:5:12: qcamp: unknown parameter 'form' (did you mean 'from'?)`.
+
+## Module reference
+
+Generated from the module descriptors (`wiz modules --markdown`); `wiz modules NAME`
+prints the same information as JSON.
+
+<!-- modules:begin -->
+### `attributes`
+
+Add, delete or rename trace attributes. (trace behavior `1:1`; actions `add`, `delete`, `rename`)
+
+| parameter | type | default | description |
+|-----------|------|---------|-------------|
+| `name` **required** | str |  | new attribute name [add] |
+| `type` | str | `f32` | column type (one of `i32`, `i64`, `f32`, `f64`) [add] |
+| `units` | str |  | units, e.g. ms or m [add] |
+| `expr` | expr |  | expression over attributes [add] |
+| `value` | float |  | constant value [add] |
+| `file` | path |  | two-column text file (key value), interpolated linearly at key= [add] |
+| `key` | str |  | attribute to interpolate file= at [add] |
+| `names` **required** | keys |  | attributes to delete [delete] |
+| `from` **required** | str |  | current name [rename] |
+| `to` **required** | str |  | new name [rename] |
+| `overwrite` | bool | `false` | replace an existing attribute of the new name [add, rename] |
+
+### `in`
+
+Read traces from a wiz dataset or an SU file. (source)
+
+| parameter | type | default | description |
+|-----------|------|---------|-------------|
+| `file` **required** | path |  | wiz dataset (directory) or SU file |
+| `select` | selector |  | list(key, v1, ...) or range(key, min, max[, step]); several are ANDed (repeat select= or separate with ';') (repeatable) |
+| `chunk` | int | `1000` | traces per chunk when the input has no sort order |
+
+### `list`
+
+Print attribute values per trace (or per gather); gathers pass through. (trace behavior `1:1`)
+
+| parameter | type | default | description |
+|-----------|------|---------|-------------|
+| `keys` **required** | keys |  | attributes to print |
+| `every` | int | `1` | print every Nth trace (every Nth gather with gathers=true) |
+| `gathers` | bool | `false` | one line per gather: key, trace count, min and max of each key |
+| `file` | path |  | write to this file instead of stdout |
+
+### `out`
+
+Write the stream to a wiz dataset or an SU file; gathers pass through. (trace behavior `1:1`)
+
+| parameter | type | default | description |
+|-----------|------|---------|-------------|
+| `file` **required** | path |  | output path |
+| `format` | str |  | wiz or su; default from the extension (.su), else wiz (one of `wiz`, `su`) |
+| `drop` | keys |  | attributes to leave out |
+| `overwrite` | bool | `false` | replace an existing output |
+
+### `qcamp`
+
+RMS amplitude between two times per trace, stored as a new attribute. (trace behavior `1:1`)
+
+| parameter | type | default | description |
+|-----------|------|---------|-------------|
+| `from` **required** | expr |  | window start in ms: a number, attribute or expression |
+| `to` **required** | expr |  | window end in ms (inclusive) |
+| `out` **required** | str |  | name of the new f32 attribute |
+| `summary` | path |  | CSV with one row per gather: key, ntr, mean/median RMS, NaN count |
+
+### `sort`
+
+Sort traces by keys; the first key defines the gathers. (trace behavior `barrier`)
+
+| parameter | type | default | description |
+|-----------|------|---------|-------------|
+| `keys` **required** | keys |  | sort keys, '-' prefix for descending; the first key defines gathers |
+| `scope` | str | `all` | all: sort the whole stream; gather: reorder inside each gather only (one of `all`, `gather`) |
+| `tmpdir` | path |  | directory for the temporary dataset of a full sort (default: system temp) |
+<!-- modules:end -->
 
 ## Python
 
@@ -106,4 +189,16 @@ data, hdr = ds.read(order[:240], names=["fldr", "offset", "wb_twt"])
 
 with wiz.DatasetWriter("new.wiz", nt=ds.nt, dt=ds.dt, sorted_by=["fldr", "offset"]) as w:
     w.append(data, hdr)
+```
+
+Flows can also be built in Python:
+
+```python
+from wiz.job import load_job
+from wiz.modules.io import In, Out
+from wiz.modules.sort import Sort
+from wiz.runtime import Flow
+
+Flow([In(file="marm.wiz"), Sort(keys="cdp,-offset"), Out(file="cdp.wiz")]).run()
+load_job("demo.job").run(log_path="demo.log")
 ```

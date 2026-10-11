@@ -87,9 +87,45 @@ def _run(args) -> None:
     flow.run(log_path=job.with_suffix(".log"), log_header=header)
 
 
+def module_reference(classes) -> str:
+    """Markdown reference for module classes, generated from their descriptors."""
+    from .runtime.module import format_value
+
+    def cell(text: str) -> str:
+        return text.replace("|", "\\|")
+
+    out = []
+    for cls in classes:
+        d = cls.describe()
+        facts = ["source" if d["is_source"] else f"trace behavior `{d['trace_behavior']}`"]
+        if d["actions"]:
+            facts.append("actions " + ", ".join(f"`{a}`" for a in d["actions"]))
+        if d["requires_gathers"]:
+            facts.append("requires gathers")
+        out += [f"### `{d['name']}`", "", f"{d['help']} ({'; '.join(facts)})", "",
+                "| parameter | type | default | description |",
+                "|-----------|------|---------|-------------|"]
+        for prm in d["params"]:
+            name = f"`{prm['name']}`" + (" **required**" if prm["required"] else "")
+            default = "" if prm["default"] is None else f"`{format_value(prm['default'])}`"
+            desc = prm["help"]
+            if prm["choices"]:
+                desc += " (one of " + ", ".join(f"`{c}`" for c in prm["choices"]) + ")"
+            if prm["multiple"]:
+                desc += " (repeatable)"
+            if prm["actions"]:
+                desc += " [" + ", ".join(prm["actions"]) + "]"
+            out.append(f"| {name} | {prm['type']} | {default} | {cell(desc)} |")
+        out.append("")
+    return "\n".join(out).rstrip("\n") + "\n"
+
+
 def _modules(args) -> None:
     from . import modules  # noqa: F401
 
+    if args.markdown:
+        print(module_reference(list_modules()), end="")
+        return
     if args.name:
         print(json.dumps(get_module(args.name).describe(), indent=2))
         return
@@ -197,6 +233,8 @@ def main(argv=None) -> int:
 
     s = sub.add_parser("modules", help="list modules, or describe one")
     s.add_argument("name", nargs="?")
+    s.add_argument("--markdown", action="store_true",
+                   help="print a Markdown reference of all modules")
     s.set_defaults(func=_modules)
 
     args = p.parse_args(argv)
