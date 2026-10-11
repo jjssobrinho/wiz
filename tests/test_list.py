@@ -51,7 +51,7 @@ def test_list_per_trace(tmp_path, capsys):
     assert [r[2] for r in rows] == [format_number(v) for v in wb]
     # gathers pass through unchanged
     assert [g.key for g in cap.gathers] == [(2,)]
-    np.testing.assert_array_equal(cap.gathers[0].data, ds.traces[20:40])
+    np.testing.assert_array_equal(cap.gathers[0].vectors["TRACE"], ds.traces[20:40])
 
 
 def test_list_every_counts_across_gathers(tmp_path, capsys):

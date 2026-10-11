@@ -60,9 +60,9 @@ class Scale(Module):
         return info.replace()
 
     def process(self, gather):
-        gather.data *= np.float32(self.values["factor"])
+        gather.vectors["TRACE"] *= np.float32(self.values["factor"])
         for k in self.values["by"] or ():
-            gather.data *= gather.headers[k][:, None].astype(np.float32)
+            gather.vectors["TRACE"] *= gather.headers[k][:, None].astype(np.float32)
         yield gather
 
 
@@ -133,8 +133,8 @@ def test_streaminfo_replace_does_not_share():
 # ----------------------------------------------------------------------------
 def test_configure_converts_and_defaults():
     m = Synth(ngathers="7", grouped="no")
-    assert m.values == {"ngathers": 7, "ntr": 10, "nt": 50, "grouped": False}
-    assert Scale(factor=2, by="fldr, -offset").values == {"factor": 2.0,
+    assert m.values == {"ngathers": 7, "ntr": 10, "nt": 50, "grouped": False, "drop": None}
+    assert Scale(factor=2, by="fldr, -offset").values == {"factor": 2.0, "drop": None,
                                                           "by": ["fldr", "-offset"]}
 
 
@@ -173,7 +173,9 @@ def test_describe_is_json_serializable():
     assert d["actions"] == []
     assert d["params"][0] == {"name": "factor", "type": "float", "default": None,
                               "required": True, "choices": None, "help": "multiplier",
-                              "actions": None, "multiple": False}
+                              "actions": None, "multiple": False, "common": False}
+    assert d["params"][-1]["name"] == "drop" and d["params"][-1]["common"] is True
+    assert d["params"][-1]["type"] == "vectors"
 
 
 def test_registry():
@@ -232,7 +234,7 @@ def test_counters_and_data():
         (0, 5, 0, 40), (5, 5, 40, 40), (5, 5, 40, 40)]
     assert all(s.seconds >= 0 for s in stats)
     assert [g.key for g in sink.got] == [(1,), (2,), (3,), (4,), (5,)]
-    assert np.all(sink.got[2].data == 9)
+    assert np.all(sink.got[2].vectors["TRACE"] == 9)
 
 
 def test_finish_flushes_buffered_gathers():
@@ -246,7 +248,7 @@ def test_finish_flushes_buffered_gathers():
 def test_bad_output_names_module():
     class Shrink(Scale):
         def process(self, gather):
-            yield Gather(gather.key, {}, gather.data[:, :5].copy())
+            yield Gather(gather.key, {}, gather.vectors["TRACE"][:, :5].copy())
 
     with pytest.raises(WizError, match=r"step 2 \(test_scale\): .*nt=5.*declared nt=50"):
         run_quiet(Flow([Synth(), Shrink(factor=1)]))

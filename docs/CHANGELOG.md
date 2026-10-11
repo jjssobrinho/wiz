@@ -26,7 +26,35 @@
   `wiz su2wiz/wiz2su --vector`.
 - `wiz info` lists vectors before attributes; `--vector-stats` adds min/max/rms
   per vector, computed in chunks.
-- `in vector=` / `out vector=`: a flow processes one vector of a dataset.
+
+### Vectors in flows
+- **Breaking:** `Gather.data` is replaced by `Gather.vectors` (`{name: (ntr, nt)}`; a
+  bare array still means `TRACE`); `StreamInfo.vectors` describes them and
+  `StreamInfo.removed` remembers which module removed a vector.
+- Universal `drop=` parameter: every module can remove vectors after it; implemented
+  once in the runtime (validation and run time). A later use of a dropped vector
+  fails validation naming the module that dropped it; dropping the last vector is an
+  error.
+- Parameter types `vector` and `vectors` (checked against the incoming stream);
+  `common` flag in descriptors.
+- Expressions: UPPER-case names are vectors (ntr, nt), lower-case names attributes
+  (broadcast per trace); `Expr.vectors`, `Expr.attributes`, `Expr.divides`,
+  `Expr.evaluate_counted()`. **Behaviour change:** division (and `%`) by zero gives 0
+  instead of inf/nan, and is counted (a `where()` guard is not counted).
+- `in`: reads all vectors (`vectors=` to choose); `merge=vec(path, SOURCE, NEW)`
+  (repeatable, wiz or SU) adds vectors of other datasets with the same traces,
+  matched on `match=` keys (default `fldr,tracf`) at validation, before any trace is
+  read; works with `select=` and the fused sort.
+- New `traces` module: `compute`, `copy`, `rename`, `delete` vectors; logs
+  zero-denominator samples.
+- `out`: `vectors=` (default all); SU output exports one `vector=` (default
+  `TRACE`) and warns about the others. **Breaking:** the attribute filter `drop=` is
+  now `drop_attributes=` (`drop=` is the universal vector parameter).
+- `qcamp vector=` (default `TRACE`); `sort` spills and restores every vector.
+- `Module.behavior()`: trace behavior can depend on parameters (`sort` is `1:1` with
+  `scope=gather`, `barrier` otherwise, `fused` when fused with `in`); shown in
+  `--dry-run` and in a new `behavior` column of the run summary.
+- `wiz modules --markdown` documents common parameters once.
 
 ## 0.2.0
 

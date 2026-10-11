@@ -7,7 +7,7 @@ without rewriting the data. A dataset can hold several named sample arrays
 changes: [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 Status: format 0.2 (named vectors), SU conversion, a streaming flow runtime driven by
-job files, and the modules `in`, `out`, `sort`, `attributes`, `list` and `qcamp`.
+job files, and the modules `in`, `out`, `sort`, `attributes`, `traces`, `list` and `qcamp`.
 Datasets written by wiz 0.2.0 (format 0.1) open read-only; `wiz upgrade` migrates them.
 
 ## Install
@@ -49,6 +49,18 @@ trace is read (parameters, attribute names, expressions, sort order, gather
 requirements, output paths), then streams gathers through it one at a time.
 [examples/marmousi_qc.job](examples/marmousi_qc.job):
 
+Subtracting predicted multiples kept in a second dataset:
+
+```
+in     file=data.wiz merge=vec(pred_mult.wiz, TRACE, MODEL) select=range(fldr, 100, 200)
+sort   keys=fldr,offset
+traces compute name=DIFF expr="TRACE - MODEL"
+qcamp  vector=DIFF from=wb_twt-50 to=wb_twt+150 out=rms_diff drop=MODEL
+out    file=demult.wiz
+```
+
+The QC example:
+
 ```
 in         file=$WIZ_TEST_SU select=range(tracf, 1, 9999, 10)
 sort       keys=fldr,offset
@@ -87,13 +99,26 @@ WIZ_TEST_SU=/data/marm.su TMP=/tmp/qc wiz run examples/marmousi_qc.job
 * Progress goes to stderr at most every 2 s, followed by a summary table (gathers
   and traces in/out and seconds per step). Both are also written to `<job>.log`
   next to the job file, after a copy of the job text.
-* A flow carries one vector: `in vector=NAME` picks it (default `TRACE`) and
-  `out vector=NAME` names it in the output.
+* Gathers carry every vector of the stream. `in` reads all vectors of its dataset
+  (or `vectors=A,B`) and can add vectors of other datasets with
+  `merge=vec(path, SOURCE, NEW)`: same number of traces, matched trace by trace on
+  `match=` keys (default `fldr,tracf`), checked before any trace is read. Attributes
+  always come from the primary dataset.
+* `traces compute name=DIFF expr="TRACE - MODEL"` creates vectors from expressions
+  (`copy`, `rename` and `delete` too). In expressions UPPER-case names are vectors and
+  lower-case names attributes (one value per trace); division by zero gives 0 and is
+  counted in the log.
+* Every module accepts `drop=A,B` to remove vectors after it; a later reference to a
+  dropped vector fails validation and names the module that removed it.
+* `out` writes all vectors (or `vectors=`); SU output takes one (`vector=`, default
+  `TRACE`) and warns about the rest.
 * Gathers are runs of traces sharing the primary sort key. Modules that need them
   (`sort scope=gather`, `list gathers=true`, `qcamp summary=`) refuse an unsorted
   stream at validation, telling you to add a `sort`.
 * The planner rewrites the flow before validation: a full `sort` directly after `in`
-  is fused into it (`in` reads traces in sorted order; nothing is buffered). Any
+  is fused into it (`in` reads traces in sorted order, merged vectors included;
+  nothing is buffered). `--dry-run` and the run summary show each step's behavior
+  (`1:1`, `barrier`, `fused`, ...). Any
   other full sort spills to a temporary dataset (`tmpdir=`), removed afterwards.
 * `out` refuses to replace an existing output unless `overwrite=true`, writes
   atomically, keeps `wiz_id` and the stream's sort order, and records the job file
@@ -107,6 +132,12 @@ Generated from the module descriptors (`wiz modules --markdown`); `wiz modules N
 prints the same information as JSON.
 
 <!-- modules:begin -->
+Every module also accepts:
+
+| parameter | type | description |
+|-----------|------|-------------|
+| `drop` | vectors | vectors to remove from the stream after this module |
+
 ### `attributes`
 
 Add, delete or rename trace attributes. (trace behavior `1:1`; actions `add`, `delete`, `rename`)
@@ -127,14 +158,16 @@ Add, delete or rename trace attributes. (trace behavior `1:1`; actions `add`, `d
 
 ### `in`
 
-Read traces from a wiz dataset or an SU file. (source)
+Read traces from a wiz dataset or an SU file, optionally merging vectors of others. (source)
 
 | parameter | type | default | description |
 |-----------|------|---------|-------------|
 | `file` **required** | path |  | wiz dataset (directory) or SU file |
 | `select` | selector |  | list(key, v1, ...) or range(key, min, max[, step]); several are ANDed (repeat select= or separate with ';') (repeatable) |
 | `chunk` | int | `1000` | traces per chunk when the input has no sort order |
-| `vector` | str | `TRACE` | the vector (sample array) of a wiz dataset to read |
+| `vectors` | vectors |  | vectors of the dataset to read (default: all) |
+| `merge` | str |  | vec(path, SOURCE_VECTOR, NEW_NAME): add a vector of another dataset (wiz or SU, same traces), matched trace by trace (repeatable) |
+| `match` | keys |  | keys whose values must agree between merged datasets, trace by trace (default: fldr,tracf) |
 
 ### `list`
 
@@ -155,9 +188,10 @@ Write the stream to a wiz dataset or an SU file; gathers pass through. (trace be
 |-----------|------|---------|-------------|
 | `file` **required** | path |  | output path |
 | `format` | str |  | wiz or su; default from the extension (.su), else wiz (one of `wiz`, `su`) |
-| `drop` | keys |  | attributes to leave out |
+| `drop_attributes` | keys |  | attributes to leave out |
 | `overwrite` | bool | `false` | replace an existing output |
-| `vector` | str | `TRACE` | vector name the samples are written under (wiz output) |
+| `vectors` | vectors |  | vectors to write (wiz output; default: all) |
+| `vector` | vector |  | the one vector an SU output exports (default: TRACE) |
 
 ### `qcamp`
 
@@ -168,6 +202,7 @@ RMS amplitude between two times per trace, stored as a new attribute. (trace beh
 | `from` **required** | expr |  | window start in ms: a number, attribute or expression |
 | `to` **required** | expr |  | window end in ms (inclusive) |
 | `out` **required** | str |  | name of the new f32 attribute |
+| `vector` | vector | `TRACE` | the vector to measure |
 | `summary` | path |  | CSV with one row per gather: key, ntr, mean/median RMS, NaN count |
 
 ### `sort`
@@ -179,6 +214,19 @@ Sort traces by keys; the first key defines the gathers. (trace behavior `barrier
 | `keys` **required** | keys |  | sort keys, '-' prefix for descending; the first key defines gathers |
 | `scope` | str | `all` | all: sort the whole stream; gather: reorder inside each gather only (one of `all`, `gather`) |
 | `tmpdir` | path |  | directory for the temporary dataset of a full sort (default: system temp) |
+
+### `traces`
+
+Compute, copy, rename or delete vectors (sample arrays) in the stream. (trace behavior `1:1`; actions `compute`, `copy`, `rename`, `delete`)
+
+| parameter | type | default | description |
+|-----------|------|---------|-------------|
+| `name` **required** | str |  | vector to create [compute] |
+| `expr` **required** | expr |  | expression over vectors (UPPER case) and attributes (lower case); division by zero gives 0 [compute] |
+| `from` **required** | vector |  | source vector [copy, rename] |
+| `to` **required** | str |  | new vector name [copy, rename] |
+| `names` **required** | vectors |  | vectors to delete [delete] |
+| `overwrite` | bool | `false` | replace an existing vector of the new name [compute, copy, rename] |
 <!-- modules:end -->
 
 ## Python

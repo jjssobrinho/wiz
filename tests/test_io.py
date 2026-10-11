@@ -119,9 +119,8 @@ def test_wiz_identity(tmp_path):
     assert b.sorted_by == ["fldr", "offset"]
     h = b.meta["history"][-1]
     assert h["op"] == "wiz run" and h["job"] is None and h["step"] == 2
-    assert h["flow"] == [f"in file={a.path} chunk=1000 vector=TRACE",
-                         f"out file={tmp_path / 'b.wiz'} overwrite=false vector=TRACE",
-                         "capture"]
+    assert h["flow"] == [f"in file={a.path} chunk=1000",
+                         f"out file={tmp_path / 'b.wiz'} overwrite=false", "capture"]
     # sorted input gives real gathers, passed through out unchanged
     assert [g.key for g in cap.gathers] == [(k,) for k in range(1, 7)]
     assert all(g.ntr == 20 for g in cap.gathers)
@@ -255,14 +254,14 @@ def test_out_refuses_existing_unless_overwrite(tmp_path):
 
 def test_out_drop_and_sorted_by(tmp_path):
     a = make_wiz(tmp_path / "a.wiz")
-    run(In(file=a.path), Out(file=tmp_path / "b.wiz", drop="wb_twt,offset"))
+    run(In(file=a.path), Out(file=tmp_path / "b.wiz", drop_attributes="wb_twt,offset"))
     b = wiz.open(tmp_path / "b.wiz")
     assert set(b.attributes()) == {"fldr", "tracf"}
     assert b.sorted_by == ["fldr"]          # offset dropped: only the prefix survives
     with pytest.raises(WizError, match="wiz_id is managed by wiz"):
-        Flow([In(file=a.path), Out(file=tmp_path / "c.wiz", drop="wiz_id")]).validate()
+        Flow([In(file=a.path), Out(file=tmp_path / "c.wiz", drop_attributes="wiz_id")]).validate()
     with pytest.raises(WizError, match="unknown attribute\\(s\\) cdp"):
-        Flow([In(file=a.path), Out(file=tmp_path / "c.wiz", drop="cdp")]).validate()
+        Flow([In(file=a.path), Out(file=tmp_path / "c.wiz", drop_attributes="cdp")]).validate()
 
 
 def test_out_su_format_and_lost_attributes(tmp_path):
@@ -310,7 +309,7 @@ def test_wiz_run_end_to_end(tmp_path, capsys):
     assert ds.ntr == 30
     h = ds.meta["history"][-1]
     assert h["job"] == str(job.resolve())
-    assert h["flow"][1] == f"out file={tmp_path / 'qc.wiz'} overwrite=false vector=TRACE"
+    assert h["flow"][1] == f"out file={tmp_path / 'qc.wiz'} overwrite=false"
     log = (tmp_path / "qc.log").read_text()
     assert "30 of 500 traces selected" in log and "wrote 30 traces" in log
 

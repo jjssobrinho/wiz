@@ -39,7 +39,8 @@ def runs(values) -> list[slice]:
 def read_ordered(read: Callable, idx: np.ndarray):
     """read(index) for an arbitrary index order, touching the file in ascending order.
 
-    read takes a slice or an ascending index array and returns (data, headers).
+    read takes a slice or an ascending index array and returns (data, headers),
+    where data is one array or a dict of arrays (vectors).
     """
     idx = np.asarray(idx)
     if len(idx) == 0 or np.all(idx[1:] > idx[:-1]):
@@ -48,7 +49,11 @@ def read_ordered(read: Callable, idx: np.ndarray):
     data, hdr = read(_as_slice(idx[order]))
     back = np.empty_like(order)
     back[order] = np.arange(len(order))
-    return data[back], {k: v[back] for k, v in hdr.items()}
+    if isinstance(data, dict):
+        data = {k: v[back] for k, v in data.items()}
+    else:
+        data = data[back]
+    return data, {k: v[back] for k, v in hdr.items()}
 
 
 def _as_slice(idx: np.ndarray):

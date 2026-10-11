@@ -1,0 +1,31 @@
+job: /home/jdasilva/projects/wiz/examples/marmousi_qc.job
+  | # Water-bottom amplitude QC on a Marmousi-style SU file.
+  | #
+  | #   WIZ_TEST_SU=/data/marm.su TMP=/tmp/qc wiz run examples/marmousi_qc.job
+  | #
+  | # Keeps every 10th channel, sorts into shot gathers by offset, models the
+  | # water-bottom two-way time for a 450 m deep, 1500 m/s water layer, measures the
+  | # RMS amplitude in a window around it and writes a QC dataset plus a CSV summary.
+  | # Quote values whose variables may contain spaces, e.g. file="$TMP/rms.csv".
+
+  | in         file=$WIZ_TEST_SU select=range(tracf, 1, 9999, 10)
+  | sort       keys=fldr,offset
+  | attributes add name=wb_twt units=ms expr="1000*sqrt((2*450)**2 + offset**2)/1500"
+  | qcamp      from=wb_twt-50 to=wb_twt+150 out=rms_wb summary=$TMP/rms.csv
+  | list       keys=fldr,offset,wb_twt,rms_wb gathers=true
+  | out        file=$TMP/marm_qc.wiz
+
+2026-10-11 00:08:42 flow: in+sort -> attributes -> qcamp -> list -> out
+2026-10-11 00:08:42 sort: fused with in
+2026-10-11 00:08:42 in: /home/jdasilva/workspace/processing/marm_multiple_model/marmousi_ii_shot_fs.su: 4800 of 45600 traces selected
+2026-10-11 00:08:43 qcamp: rms_wb computed for 4800 traces
+2026-10-11 00:08:43 qcamp: summary of 400 gathers written to /tmp/wizqc/rms.csv
+2026-10-11 00:08:43 out: wrote 4800 traces to /tmp/wizqc/marm_qc.wiz
+2026-10-11 00:08:43 module        behavior  gathers in  gathers out   traces in  traces out   seconds
+---------------------------------------------------------------------------------
+1 in+sort     fused              0          400           0        4800     0.049
+3 attributes  1:1              400          400        4800        4800     0.013
+4 qcamp       1:1              400          400        4800        4800     0.043
+5 list        1:1              400          400        4800        4800     0.010
+6 out         1:1              400          400        4800        4800     0.026
+flow done in 0.198 s

@@ -88,9 +88,12 @@ def test_constants_broadcast_and_result_is_fresh_array():
     assert H["offset"][0] == -250.0
 
 
-def test_division_by_zero_and_domain_errors_give_inf_nan():
-    out = ev("1 / (offset * 0) + log(-1) * 0")
-    assert np.all(~np.isfinite(out))
+def test_division_by_zero_gives_zero_other_domain_errors_nan():
+    np.testing.assert_array_equal(ev("1 / (offset * 0)"), np.zeros(N))
+    np.testing.assert_array_equal(ev("offset % 0"), np.zeros(N))
+    assert np.all(np.isnan(ev("log(-1) + 0 * offset")))
+    out, n = Expr("100 / offset").evaluate_counted(H, N)
+    assert n == 1 and out[1] == 0 and out[0] == pytest.approx(-0.4)   # offset[1] == 0
 
 
 def test_huge_power_is_fast():
@@ -181,6 +184,7 @@ def test_every_function_is_tested():
     ("round(a, b)", "decimals must be an integer constant"),
     ("round(a, 1.5)", "decimals must be an integer constant"),
     # malformed
+    ("_X + 1", "neither a vector"),
     ("", "empty"),
     ("   ", "empty"),
     ("offset +", "invalid syntax"),
@@ -220,3 +224,61 @@ def test_error_offsets(src, offset):
     with pytest.raises(ExprError) as ei:
         Expr(src)
     assert ei.value.offset == offset
+
+
+# ----------------------------------------------------------------------------
+# vectors
+# ----------------------------------------------------------------------------
+NT = 5
+V = {"TRACE": np.arange(N * NT, dtype=np.float32).reshape(N, NT) - 7,
+     "MODEL": np.full((N, NT), 2.0, np.float32)}
+
+
+def test_vector_and_attribute_names():
+    e = Expr("(TRACE - MODEL) * scale + PICK_2 / offset")
+    assert e.vectors == ("TRACE", "MODEL", "PICK_2")
+    assert e.attributes == ("scale", "offset")
+    assert e.names == ("TRACE", "MODEL", "scale", "PICK_2", "offset")
+    assert e.divides and not Expr("TRACE * 2").divides and Expr("TRACE % 3").divides
+    assert Expr("wiz_id + sX").attributes == ("wiz_id", "sX")
+
+
+def test_vectors_broadcast_with_attributes():
+    out = Expr("TRACE * fldr + MODEL").evaluate(H, N, vectors=V)
+    assert out.shape == (N, NT) and out.dtype == np.float64
+    np.testing.assert_allclose(out, V["TRACE"] * H["fldr"][:, None] + 2.0)
+    # attribute-only expressions stay one value per trace, unless nt is asked for
+    assert Expr("fldr * 2").evaluate(H, N).shape == (N,)
+    full = Expr("fldr * 2").evaluate(H, N, nt=NT)
+    assert full.shape == (N, NT) and np.all(full[:, 3] == H["fldr"] * 2)
+    assert Expr("0").evaluate({}, N, nt=NT).shape == (N, NT)
+
+
+def test_zero_denominators_counted_per_sample():
+    m = V["MODEL"].copy()
+    m[0, :3] = 0
+    out, n = Expr("TRACE / MODEL").evaluate_counted(H, N, vectors={**V, "MODEL": m})
+    assert n == 3 and np.all(out[0, :3] == 0)
+    np.testing.assert_allclose(out[1:], V["TRACE"][1:] / 2)
+    # a zero attribute denominator affects every sample of that trace
+    out, n = Expr("TRACE / offset").evaluate_counted(H, N, vectors=V)
+    assert n == NT and np.all(out[1] == 0)                      # offset[1] == 0
+    # two zero divisions on the same samples count each sample once
+    _, n = Expr("TRACE / offset + MODEL / offset").evaluate_counted(H, N, vectors=V)
+    assert n == NT
+    _, n = Expr("TRACE / 0").evaluate_counted(H, N, vectors=V)
+    assert n == N * NT
+    _, n = Expr("TRACE / 2").evaluate_counted(H, N, vectors=V)
+    assert n == 0
+
+
+def test_where_guard_does_not_count():
+    out, n = Expr("where(offset == 0, 0, 1000 / offset)").evaluate_counted(H, N)
+    assert n == 0 and out[1] == 0
+    out, n = Expr("where(offset == 0, 1 / offset, 1)").evaluate_counted(H, N)
+    assert n == 1                                               # the chosen branch divides
+
+
+def test_unknown_vector_at_evaluation():
+    with pytest.raises(ExprError, match="unknown vector\\(s\\) NOPE"):
+        Expr("TRACE + NOPE").evaluate(H, N, vectors=V)

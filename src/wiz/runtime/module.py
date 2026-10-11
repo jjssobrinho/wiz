@@ -9,7 +9,7 @@ A module declares its parameters as a class attribute and is registered by name:
         params = (Param("factor", "float", default=1.0, help="multiplier"),)
 
         def process(self, gather):
-            gather.data *= self.values["factor"]
+            gather.vectors["TRACE"] *= self.values["factor"]
             yield gather
 
 Modules with several modes declare actions (job syntax: `attributes add ...`);
@@ -27,15 +27,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar, Iterable
 
-from ..dataset import WizError
+from ..dataset import WizError, is_vector_name
 from ..expr import Expr, ExprError
 from ..select import Selector, SelectorError, parse_selectors
 from .errors import Origin, ParamError
 from .gather import Gather, StreamInfo
 
-PARAM_TYPES = ("int", "float", "str", "bool", "keys", "expr", "selector", "path")
+PARAM_TYPES = ("int", "float", "str", "bool", "keys", "expr", "selector", "path",
+               "vector", "vectors")
 TRACE_BEHAVIORS = ("1:1", "reducing", "generating", "barrier")
-RESERVED_PARAMS = frozenset({"base_dir"})
+RESERVED_PARAMS = frozenset({"base_dir", "drop"})
 _TRUE = {"true", "yes", "on", "1"}
 _FALSE = {"false", "no", "off", "0"}
 
@@ -51,9 +52,12 @@ class Param:
           selector  trace selectors (see wiz.select), ';'-separated; converts to
                     list[Selector]
           path      file path; relative paths are resolved against the job's directory
+          vector    name of a vector that must exist in the incoming stream
+          vectors   comma-separated vector names (or a list), each must exist
     actions   the module actions this parameter applies to (None = all)
     multiple  may be given several times (key=a key=b); the value is then a list
               of all occurrences (selectors from all occurrences are concatenated)
+    common    accepted by every module (declared once in COMMON_PARAMS)
     """
     name: str
     type: str
@@ -63,6 +67,7 @@ class Param:
     help: str = ""
     actions: tuple[str, ...] | None = None
     multiple: bool = False
+    common: bool = False
 
     def __post_init__(self):
         if not self.name.isidentifier():
@@ -84,7 +89,7 @@ class Param:
                 "choices": list(self.choices) if self.choices is not None else None,
                 "help": self.help,
                 "actions": list(self.actions) if self.actions is not None else None,
-                "multiple": self.multiple}
+                "multiple": self.multiple, "common": self.common}
 
     def convert_all(self, value, module: str = "?", base_dir=None):
         """convert(), applied to each occurrence for multiple=True parameters."""
@@ -161,6 +166,25 @@ class Param:
             value = Path(str(value).strip()).expanduser()
             if base_dir is not None and not value.is_absolute():
                 value = Path(base_dir) / value
+        elif t in ("vector", "vectors"):
+            if t == "vector":
+                names = [value.strip()] if isinstance(value, str) else None
+            elif isinstance(value, str):
+                names = [v.strip() for v in value.split(",") if v.strip()]
+            elif isinstance(value, (list, tuple)) and all(isinstance(v, str) for v in value):
+                names = [v.strip() for v in value]
+            else:
+                names = None
+            if not names:
+                fail(f"expected {'a vector name' if t == 'vector' else 'vector names'}, "
+                     f"got {value!r}")
+            for v in names:
+                if not is_vector_name(v):
+                    fail(f"{v!r} is not a vector name (upper case: [A-Z][A-Z0-9_]*)")
+            dups = sorted({v for v in names if names.count(v) > 1})
+            if dups:
+                fail(f"vector(s) listed more than once: {', '.join(dups)}")
+            value = names[0] if t == "vector" else names
         elif t == "selector":
             items = value if isinstance(value, (list, tuple)) else [value]
             sels = []
@@ -209,6 +233,7 @@ class Module:
     origin: Origin | None = None
     flow = None
     step: int | None = None
+    base_dir = None
 
     def __init__(self, action: str | None = None, /, *, base_dir=None, **values):
         self.action: str | None = None
@@ -231,6 +256,15 @@ class Module:
         parts += [f"{k}={format_value(v)}" for k, v in self.values.items() if v is not None]
         return " ".join(parts)
 
+    def behavior(self) -> str:
+        """Trace behavior of this configured module (may depend on its parameters)."""
+        return self.trace_behavior
+
+    @classmethod
+    def all_params(cls) -> tuple[Param, ...]:
+        """The module's own parameters plus those every module accepts (drop=)."""
+        return tuple(cls.params) + COMMON_PARAMS
+
     @property
     def log(self) -> logging.Logger:
         """Logger whose messages go to the flow's stderr output and log file."""
@@ -241,7 +275,7 @@ class Module:
     def describe(cls) -> dict:
         return {"name": cls.name, "help": cls._help_text(),
                 "actions": list(cls.actions),
-                "params": [p.describe() for p in cls.params],
+                "params": [p.describe() for p in cls.all_params()],
                 "trace_behavior": cls.trace_behavior,
                 "requires_gathers": cls.requires_gathers,
                 "is_source": cls.is_source}
@@ -268,12 +302,13 @@ class Module:
         elif action is not None:
             raise WizError(f"{self.name}: takes no action, got {action!r}")
 
-        declared = {p.name: p for p in self.params}
+        params = self.all_params()
+        declared = {p.name: p for p in params}
         for k in values:
             if k not in declared:
                 close = difflib.get_close_matches(k, declared, n=1)
                 hint = f" (did you mean {close[0]!r}?)" if close else ""
-                known = ", ".join(p.name for p in self.params
+                known = ", ".join(p.name for p in params
                                   if p.applies_to(action)) or "none"
                 raise ParamError(self.name, k, f"unknown parameter {k!r}{hint}; "
                                                f"parameters are: {known}")
@@ -281,7 +316,7 @@ class Module:
                 raise ParamError(self.name, k, f"parameter {k!r} is not used by "
                                                f"'{self.name} {action}'")
         out = {}
-        for p in self.params:
+        for p in params:
             if not p.applies_to(action):
                 out[p.name] = None
             elif p.name in values and values[p.name] is not None:
@@ -296,12 +331,15 @@ class Module:
                                if p.default is not None else None)
         self.action = action
         self.values = out
+        self.base_dir = base_dir
 
     # -- validation -----------------------------------------------------------
     def check_input(self, info: StreamInfo | None) -> None:
         """Generic checks on the input stream, run by Flow before validate().
 
-        Also checks that every attribute used by an expr parameter exists.
+        Also checks that every attribute and vector used by an expr parameter
+        exists, and that every vector/vectors parameter names existing vectors
+        (drop= is checked against the module's output instead, by the Flow).
         """
         if info is None:
             return
@@ -311,14 +349,32 @@ class Module:
                            "primary key")
         for p in self.params:
             e = self.values.get(p.name)
-            if p.type == "expr" and e is not None:
-                missing = info.missing(e.names)
+            if e is None:
+                continue
+            if p.type == "expr":
+                missing = info.missing(e.attributes)
                 if missing:
                     have = ", ".join(sorted(info.attributes)) or "none"
                     raise ParamError(self.name, p.name,
                                      f"parameter {p.name!r}: unknown attribute(s) "
                                      f"{', '.join(missing)}; the input stream has: {have}",
                                      at_value=True)
+                self.require_vectors(info, e.vectors, param=p.name)
+            elif p.type == "vector":
+                self.require_vectors(info, [e], param=p.name)
+            elif p.type == "vectors":
+                self.require_vectors(info, e, param=p.name)
+
+    def require_vectors(self, info: StreamInfo, names: Iterable[str],
+                        param: str | None = None) -> None:
+        """Raise if a vector is not in the stream (naming who removed it, if known)."""
+        for n in names:
+            if n not in info.vectors:
+                msg = info.vector_problem(n)
+                if param is None:
+                    raise WizError(msg)
+                raise ParamError(self.name, param, f"parameter {param!r}: {msg}",
+                                 at_value=True)
 
     def require_attributes(self, info: StreamInfo, names: Iterable[str],
                            param: str | None = None) -> None:
@@ -356,6 +412,12 @@ class Module:
 
     def abort(self) -> None:
         """Release resources after a failed run (e.g. delete partial output)."""
+
+
+COMMON_PARAMS: tuple[Param, ...] = (
+    Param("drop", "vectors", common=True,
+          help="vectors to remove from the stream after this module"),
+)
 
 
 def format_value(v) -> str:
@@ -408,6 +470,9 @@ def register_module(cls: type[Module]) -> type[Module]:
         if not a.isidentifier():
             raise WizError(f"{cls.name}: action {a!r} must be a valid identifier")
     for p in cls.params:
+        if p.common:
+            raise WizError(f"{cls.name}: parameter {p.name!r}: common parameters are "
+                           f"declared in COMMON_PARAMS only")
         bad = [a for a in p.actions or () if a not in cls.actions]
         if bad:
             raise WizError(f"{cls.name}: parameter {p.name!r} names undeclared action(s) {bad}")

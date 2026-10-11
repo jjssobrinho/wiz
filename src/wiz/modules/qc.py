@@ -21,6 +21,7 @@ class Qcamp(Module):
               help="window start in ms: a number, attribute or expression"),
         Param("to", "expr", required=True, help="window end in ms (inclusive)"),
         Param("out", "str", required=True, help="name of the new f32 attribute"),
+        Param("vector", "vector", default="TRACE", help="the vector to measure"),
         Param("summary", "path",
               help="CSV with one row per gather: key, ntr, mean/median RMS, NaN count"),
     )
@@ -66,8 +67,9 @@ class Qcamp(Module):
         tol = 1e-6 * info.dt  # absorb rounding in t0 + i*dt
         mask = (t >= lo[:, None] - tol) & (t <= hi[:, None] + tol)            # (ntr, nt)
         n = mask.sum(axis=1)
-        energy = np.einsum("ij,ij->i", np.where(mask, g.data, 0).astype(np.float64),
-                           g.data.astype(np.float64))
+        data = g.vectors[self.values["vector"]]
+        energy = np.einsum("ij,ij->i", np.where(mask, data, 0).astype(np.float64),
+                           data.astype(np.float64))
         with np.errstate(invalid="ignore", divide="ignore"):
             return np.where(n > 0, np.sqrt(energy / np.maximum(n, 1)), np.nan)
 

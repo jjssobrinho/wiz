@@ -284,7 +284,7 @@ def build_flow(steps: list[Step], path: str = "<job>",
             hint = f" (did you mean {close[0]!r}?)" if close else ""
             raise JobError(path, st.line, st.col, None, f"unknown module {st.module!r}{hint}")
         _check_action(cls, st, path)
-        declared = {p.name: p for p in cls.params}
+        declared = {p.name: p for p in cls.all_params()}
         for key, occ in st.params.items():
             if len(occ) > 1 and key in declared and not declared[key].multiple:
                 first, again = occ[0], occ[1]

@@ -41,6 +41,9 @@ class Sort(Module):
         self._tmp: Path | None = None
         self._writer: DatasetWriter | None = None
 
+    def behavior(self) -> str:
+        return "1:1" if self.values["scope"] == "gather" else "barrier"
+
     def validate(self, info):
         keys = self.values["keys"]
         self.require_attributes(info, keys, param="keys")
@@ -74,11 +77,13 @@ class Sort(Module):
             info = self.info
             self._tmp = Path(tempfile.mkdtemp(prefix="wiz-sort-", dir=self.values["tmpdir"]))
             w = DatasetWriter(self._tmp / "spill.wiz", nt=info.nt, dt=info.dt, t0=info.t0)
+            for v in info.vectors:
+                w.define_vector(v)
             for n, spec in info.attributes.items():
                 if n != "wiz_id":
                     w.define(n, spec["type"], spec.get("units"))
             self._writer = w
-        self._writer.append(g.data, {n: g.headers[n] for n in self.info.attributes})
+        self._writer.append(g.vectors, {n: g.headers[n] for n in self.info.attributes})
 
     def finish(self):
         if self.values["scope"] == "gather":
@@ -99,12 +104,11 @@ class Sort(Module):
             names = list(self.info.attributes)
 
             def read(index):
-                vecs, hdr = ds.read(index, names=names, vectors=["TRACE"])
-                return vecs["TRACE"], hdr
+                return ds.read(index, names=names, vectors=list(self.info.vectors))
 
             for run in runs(k0):
-                data, hdr = read_ordered(read, perm[run])
-                yield Gather((k0[run.start].item(),), hdr, data)
+                vecs, hdr = read_ordered(read, perm[run])
+                yield Gather((k0[run.start].item(),), hdr, vecs)
         finally:
             self._cleanup()
 

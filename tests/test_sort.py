@@ -47,7 +47,7 @@ def same_gathers(a, b):
         assert ga.headers.keys() == gb.headers.keys()
         for k in ga.headers:
             np.testing.assert_array_equal(ga.headers[k], gb.headers[k], err_msg=k)
-        np.testing.assert_array_equal(ga.data, gb.data)
+        np.testing.assert_array_equal(ga.vectors["TRACE"], gb.vectors["TRACE"])
 
 
 def check_cdp_minus_offset(gathers, ds):
@@ -58,7 +58,7 @@ def check_cdp_minus_offset(gathers, ds):
         assert np.all(np.diff(g.headers["offset"]) < 0)                # descending offset
     ids = np.concatenate([g.headers["wiz_id"] for g in gathers])
     assert sorted(ids) == list(range(ds.ntr))
-    data = np.concatenate([g.data for g in gathers])
+    data = np.concatenate([g.vectors["TRACE"] for g in gathers])
     np.testing.assert_array_equal(data, ds.traces[ids])                # samples follow wiz_id
 
 
@@ -155,7 +155,7 @@ def test_fused_sort_on_su_input(tmp_path):
                Sort(keys="offset,-tracf"), cap)
     assert flow.steps[0].name == "in+sort"
     ids = np.concatenate([g.headers["wiz_id"] for g in cap.gathers])
-    np.testing.assert_array_equal(np.concatenate([g.data for g in cap.gathers]),
+    np.testing.assert_array_equal(np.concatenate([g.vectors["TRACE"] for g in cap.gathers]),
                                   tr["data"][ids])
     keys = [g.key[0] for g in cap.gathers]
     assert keys == sorted(set(keys))

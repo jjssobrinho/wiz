@@ -1,14 +1,23 @@
-"""Safe arithmetic expressions over trace attributes.
+"""Safe arithmetic expressions over trace attributes and vectors.
 
     e = Expr("1000*sqrt((2*450)**2 + offset**2)/1500")
-    e.names                      # ('offset',)
+    e.attributes                 # ('offset',)
     e.evaluate(gather.headers, gather.ntr)   # float64 array, one value per trace
+
+    d = Expr("(TRACE - MODEL) * scale")
+    d.vectors, d.attributes      # ('TRACE', 'MODEL'), ('scale',)
+    values, nzero = d.evaluate_counted(g.headers, g.ntr, vectors=g.vectors)  # (ntr, nt)
+
+Names follow the dataset naming rules: upper-case names ([A-Z][A-Z0-9_]*) are
+vectors, shape (ntr, nt); names with a lower-case letter are attributes, one
+value per trace (broadcast as (ntr, 1) next to vectors).
 
 The source is parsed with ast and checked against a whitelist; evaluation is a
 small interpreter over the checked tree (eval/compile are never used). Allowed:
-numbers, attribute names, + - * / ** %, unary + -, comparisons (true = 1.0),
-and calls to the functions in FUNCTIONS. Everything is computed in float64,
-so integer attributes and huge powers behave (9**9**9 is inf, not a hang).
+numbers, names, + - * / ** %, unary + -, comparisons (true = 1.0), and calls to
+the functions in FUNCTIONS. Everything is computed in float64, so integer
+attributes and huge powers behave (9**9**9 is inf, not a hang). Division (and
+%) by zero gives 0; evaluate_counted() reports how many results that affected.
 """
 from __future__ import annotations
 
@@ -18,7 +27,7 @@ from typing import Mapping
 
 import numpy as np
 
-from .dataset import WizError
+from .dataset import WizError, is_attribute_name, is_vector_name
 
 MAX_LENGTH = 10_000
 MAX_DEPTH = 100
@@ -87,6 +96,7 @@ class Expr:
             raise ExprError("expression is too deeply nested or malformed") from None
         self._body = body
         self._names: list[str] = []
+        self._divides = False
         self._check(tree.body, 0)
         self._tree = tree.body
 
@@ -104,8 +114,23 @@ class Expr:
 
     @property
     def names(self) -> tuple[str, ...]:
-        """Attribute names used, in order of first appearance."""
+        """All names used (vectors and attributes), in order of first appearance."""
         return tuple(self._names)
+
+    @property
+    def attributes(self) -> tuple[str, ...]:
+        """Attribute names used, in order of first appearance."""
+        return tuple(n for n in self._names if not is_vector_name(n))
+
+    @property
+    def vectors(self) -> tuple[str, ...]:
+        """Vector names used, in order of first appearance."""
+        return tuple(n for n in self._names if is_vector_name(n))
+
+    @property
+    def divides(self) -> bool:
+        """True if the expression contains / or % (which can meet a zero denominator)."""
+        return self._divides
 
     # -- checking -------------------------------------------------------------
     def _offset(self, node) -> int:
@@ -130,12 +155,17 @@ class Expr:
             self._check_name(node)
             if node.id in FUNCTIONS:
                 self._fail(node, f"{node.id!r} is a function; call it as {node.id}(...)")
+            if not (is_vector_name(node.id) or is_attribute_name(node.id)):
+                self._fail(node, f"name {node.id!r} is neither a vector (upper case, e.g. "
+                                 f"TRACE) nor an attribute (with a lower-case letter)")
             if node.id not in self._names:
                 self._names.append(node.id)
         elif isinstance(node, ast.BinOp):
             if type(node.op) not in _BINOPS:
                 self._fail(node, f"operator {type(node.op).__name__} is not allowed; "
                                  f"use + - * / ** %")
+            if isinstance(node.op, (ast.Div, ast.Mod)):
+                self._divides = True
             self._check(node.left, d)
             self._check(node.right, d)
         elif isinstance(node, ast.UnaryOp):
@@ -186,46 +216,105 @@ class Expr:
             self._check(a, depth)
 
     # -- evaluation -----------------------------------------------------------
-    def evaluate(self, headers: Mapping[str, np.ndarray], ntr: int) -> np.ndarray:
-        """Evaluate for ntr traces; returns a new float64 array of shape (ntr,)."""
-        missing = [n for n in self._names if n not in headers]
+    def evaluate(self, headers: Mapping[str, np.ndarray], ntr: int,
+                 vectors: Mapping[str, np.ndarray] | None = None,
+                 nt: int | None = None) -> np.ndarray:
+        """Like evaluate_counted(), returning only the values."""
+        return self.evaluate_counted(headers, ntr, vectors, nt)[0]
+
+    def evaluate_counted(self, headers: Mapping[str, np.ndarray], ntr: int,
+                         vectors: Mapping[str, np.ndarray] | None = None,
+                         nt: int | None = None) -> tuple[np.ndarray, int]:
+        """Evaluate for ntr traces; returns (new float64 array, zero-denominator count).
+
+        The result has shape (ntr,) for expressions over attributes only, and
+        (ntr, nt) when the expression uses a vector or nt is given. The count is
+        the number of result values computed through a division (or %) by zero,
+        which yields 0.
+        """
+        vectors = vectors or {}
+        missing = [n for n in self.attributes if n not in headers]
         if missing:
             raise ExprError(f"unknown attribute(s) {', '.join(missing)} in {self.source!r}")
+        missing = [n for n in self.vectors if n not in vectors]
+        if missing:
+            raise ExprError(f"unknown vector(s) {', '.join(missing)} in {self.source!r}")
+        if self.vectors:
+            nt = np.shape(vectors[self.vectors[0]])[1]
+        shape = (ntr,) if nt is None else (ntr, nt)
+        env = {}
+        for n in self.attributes:
+            col = np.asarray(headers[n], dtype=np.float64)
+            env[n] = col if nt is None else col[:, None]
+        for n in self.vectors:
+            env[n] = np.asarray(vectors[n], dtype=np.float64)
         with np.errstate(all="ignore"):
-            out = self._eval(self._tree, headers)
+            out, zero = self._eval(self._tree, env)
         out = np.asarray(out, dtype=np.float64)
-        if out.shape != (ntr,):
-            try:
-                out = np.broadcast_to(out, (ntr,))
-            except ValueError:
-                raise ExprError(f"{self.source!r}: result has shape {out.shape}, "
-                                f"expected ({ntr},)") from None
-        return out.copy()  # never hand back a view of a header column
+        try:
+            out = np.broadcast_to(out, shape)
+            count = 0 if zero is None else int(np.count_nonzero(np.broadcast_to(zero, shape)))
+        except ValueError:
+            raise ExprError(f"{self.source!r}: result has shape {out.shape}, "
+                            f"expected {shape}") from None
+        return out.copy(), count  # never hand back a view of an input array
 
-    def _eval(self, node, h):
+    def _eval(self, node, env):
+        """(value, mask of values that went through a zero denominator, or None)."""
         if isinstance(node, ast.Constant):
-            return np.float64(node.value)
+            return np.float64(node.value), None
         if isinstance(node, ast.Name):
-            return np.asarray(h[node.id], dtype=np.float64)
+            return env[node.id], None
         if isinstance(node, ast.BinOp):
-            return _BINOPS[type(node.op)](self._eval(node.left, h), self._eval(node.right, h))
+            (a, za), (b, zb) = self._eval(node.left, env), self._eval(node.right, env)
+            zero = _either(za, zb)
+            if isinstance(node.op, (ast.Div, ast.Mod)):
+                den0 = np.asarray(b) == 0
+                if np.any(den0):
+                    res = _BINOPS[type(node.op)](a, np.where(den0, 1.0, b))
+                    hit = np.broadcast_to(den0, np.shape(res))
+                    return np.where(hit, 0.0, res), _either(zero, hit)
+            return _BINOPS[type(node.op)](a, b), zero
         if isinstance(node, ast.UnaryOp):
-            return _UNARY[type(node.op)](self._eval(node.operand, h))
+            v, z = self._eval(node.operand, env)
+            return _UNARY[type(node.op)](v), z
         if isinstance(node, ast.Compare):
-            left = self._eval(node.left, h)
+            left, zero = self._eval(node.left, env)
             result = None
             for op, comp in zip(node.ops, node.comparators):
-                right = self._eval(comp, h)
+                right, z = self._eval(comp, env)
+                zero = _either(zero, z)
                 r = _COMPARE[type(op)](left, right)
                 result = r if result is None else np.logical_and(result, r)
                 left = right
-            return np.asarray(result, dtype=np.float64)
+            return np.asarray(result, dtype=np.float64), zero
         if isinstance(node, ast.Call):
             fn = FUNCTIONS[node.func.id][0]
             if node.func.id == "round" and len(node.args) == 2:
-                return fn(self._eval(node.args[0], h), _int_constant(node.args[1]))
-            return fn(*(self._eval(a, h) for a in node.args))
+                v, z = self._eval(node.args[0], env)
+                return fn(v, _int_constant(node.args[1])), z
+            args = [self._eval(a, env) for a in node.args]
+            if node.func.id == "where":
+                # only the branch that is chosen counts: where(x == 0, 0, 1/x) is clean
+                (c, zc), (a, za), (b, zb) = args
+                za = np.zeros((), bool) if za is None else za
+                zb = np.zeros((), bool) if zb is None else zb
+                picked = np.where(c != 0, za, zb) if (za.any() or zb.any()) else None
+                return fn(c != 0, a, b), _either(zc, picked)
+            zero = None
+            for _, z in args:
+                zero = _either(zero, z)
+            return fn(*(v for v, _ in args)), zero
         raise ExprError(f"internal error: unchecked node {type(node).__name__}")
+
+
+def _either(a, b):
+    """OR of two optional (broadcastable) masks."""
+    if a is None:
+        return b
+    if b is None:
+        return a
+    return np.logical_or(a, b)
 
 
 def _int_constant(node) -> int | None:

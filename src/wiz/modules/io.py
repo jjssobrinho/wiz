@@ -8,6 +8,7 @@ import numpy as np
 
 from ..dataset import (DEFAULT_VECTOR, Dataset, DatasetWriter, WizError, _tmp_sibling,
                        is_vector_name)
+from ..formatting import format_number
 from ..runtime import Gather, Module, Param, StreamInfo, register_module
 from ..runtime.errors import ParamError
 from ..select import combined_mask
@@ -24,7 +25,7 @@ def dataset_stream_info(ds: Dataset) -> StreamInfo:
     """The stream `in` would produce from a whole wiz dataset."""
     sort = list(ds.sorted_by) if ds.sorted_by else None
     return StreamInfo(nt=ds.nt, dt=ds.dt, t0=ds.t0, attributes=ds.attributes(hidden=True),
-                      sort_keys=sort, grouped=bool(sort))
+                      sort_keys=sort, grouped=bool(sort), vectors=ds.vectors())
 
 
 class _WizSource:
@@ -38,10 +39,10 @@ class _WizSource:
     def columns(self, names) -> dict:
         return {n: self.ds.header(n) for n in names}      # memmaps, nothing copied
 
-    def read(self, index, vector: str = DEFAULT_VECTOR):
-        """(samples of one vector, headers) for a slice or an ascending index array."""
-        vecs, hdr = self.ds.read(index, names=list(self.attributes), vectors=[vector])
-        return vecs[vector], hdr
+    def read(self, index, vectors, headers: bool = True):
+        """({vector: samples}, headers) for a slice or an ascending index array."""
+        return self.ds.read(index, names=list(self.attributes) if headers else [],
+                            vectors=vectors)
 
 
 class _SuSource:
@@ -59,12 +60,12 @@ class _SuSource:
             cols["wiz_id"] = np.arange(self.ntr, dtype=np.int64)
         return cols
 
-    def read(self, index, vector: str = DEFAULT_VECTOR):
-        """(data, headers) for a slice or an ascending index array."""
+    def read(self, index, vectors, headers: bool = True):
+        """({"TRACE": samples}, headers) for a slice or an ascending index array."""
         data, hdr = self.su.read(index)
         ids = np.arange(index.start, index.stop) if isinstance(index, slice) else index
         hdr["wiz_id"] = np.asarray(ids, dtype=np.int64)  # same identity su2wiz assigns
-        return data, hdr
+        return {DEFAULT_VECTOR: data}, (hdr if headers else {})
 
 
 def open_source(path: Path):
@@ -76,12 +77,35 @@ def source_info(src) -> StreamInfo:
     """The stream a source produces when read in full."""
     sort = list(src.sort_keys) if src.sort_keys else None
     return StreamInfo(nt=src.nt, dt=src.dt, t0=src.t0, attributes=dict(src.attributes),
-                      sort_keys=sort, grouped=bool(sort))
+                      sort_keys=sort, grouped=bool(sort),
+                      vectors={v: {"type": "f32"} for v in src.vector_names})
+
+
+def parse_merge(text: str) -> tuple[str, str, str]:
+    """'vec(path, SOURCE, NEW)' -> (path, SOURCE, NEW)."""
+    body = text.strip()
+    if not (body.startswith("vec(") and body.endswith(")")):
+        raise WizError(f"expected vec(path, SOURCE_VECTOR, NEW_NAME), got {text!r}")
+    parts = [x.strip() for x in body[4:-1].split(",")]
+    if len(parts) != 3 or not all(parts):
+        raise WizError(f"vec() takes path, SOURCE_VECTOR, NEW_NAME, got {text!r}")
+    path, source, new = parts
+    for v in (source, new):
+        if not is_vector_name(v):
+            raise WizError(f"{v!r} is not a vector name (upper case: [A-Z][A-Z0-9_]*)")
+    return path, source, new
+
+
+class _Merge:
+    """One merge=vec(...): vectors read from another dataset by trace index."""
+
+    def __init__(self, text, path, src, source, new):
+        self.text, self.path, self.src, self.source, self.new = text, path, src, source, new
 
 
 @register_module
 class In(Module):
-    """Read traces from a wiz dataset or an SU file."""
+    """Read traces from a wiz dataset or an SU file, optionally merging vectors of others."""
     name = "in"
     is_source = True
     trace_behavior = "generating"
@@ -93,36 +117,111 @@ class In(Module):
                    "ANDed (repeat select= or separate with ';')"),
         Param("chunk", "int", default=1000,
               help="traces per chunk when the input has no sort order"),
-        Param("vector", "str", default=DEFAULT_VECTOR,
-              help="the vector (sample array) of a wiz dataset to read"),
+        Param("vectors", "vectors", help="vectors of the dataset to read (default: all)"),
+        Param("merge", "str", multiple=True,
+              help="vec(path, SOURCE_VECTOR, NEW_NAME): add a vector of another dataset "
+                   "(wiz or SU, same traces), matched trace by trace"),
+        Param("match", "keys",
+              help="keys whose values must agree between merged datasets, trace by trace "
+                   "(default: fldr,tracf)"),
     )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._idx = None
+
+    def _fail(self, param, msg, index=0):
+        raise ParamError(self.name, param, f"parameter {param!r}: {msg}", at_value=True,
+                         index=index)
+
+    def _path(self, text: str) -> Path:
+        path = Path(text).expanduser()
+        if self.base_dir is not None and not path.is_absolute():
+            path = Path(self.base_dir) / path
+        return path
 
     def validate(self, info):
         if self.values["chunk"] < 1:
-            raise ParamError(self.name, "chunk", "parameter 'chunk': must be at least 1",
-                             at_value=True)
+            self._fail("chunk", "must be at least 1")
         path = self.values["file"]
         if not path.exists():
-            raise ParamError(self.name, "file", f"parameter 'file': {path} does not exist",
-                             at_value=True)
+            self._fail("file", f"{path} does not exist")
         try:
             self.src = open_source(path)
         except WizError as e:
-            raise ParamError(self.name, "file", f"parameter 'file': {e}",
-                             at_value=True) from None
-        vec = self.values["vector"]
-        if vec not in self.src.vector_names:
-            raise ParamError(self.name, "vector", f"parameter 'vector': {path} has no vector "
-                             f"{vec!r} (vectors: {', '.join(self.src.vector_names)})",
-                             at_value=True)
+            self._fail("file", str(e))
+        self.vec_names = self.values["vectors"] or list(self.src.vector_names)
+        missing = [v for v in self.vec_names if v not in self.src.vector_names]
+        if missing:
+            self._fail("vectors", f"{path} has no vector(s) {', '.join(missing)} "
+                                  f"(vectors: {', '.join(self.src.vector_names)})")
         out = source_info(self.src)
+        out.vectors = {v: {"type": "f32"} for v in self.vec_names}
         for s in self.values["select"] or ():
             self.require_attributes(out, [s.key], param="select")
+        self._idx = None
+        self.merges: list[_Merge] = []
+        if self.values["merge"]:
+            self._validate_merges(out)
         return out
+
+    def _validate_merges(self, out: StreamInfo) -> None:
+        match = self.values["match"] or ["fldr", "tracf"]
+        self.require_attributes(out, match, param="match")
+        idx, cols = self._selection(match)
+        self._idx = idx            # reused by generate(): selection is done once
+        for i, text in enumerate(self.values["merge"]):
+            try:
+                path_text, source, new = parse_merge(text)
+            except WizError as e:
+                self._fail("merge", str(e), i)
+            path = self._path(path_text)
+            if not path.exists():
+                self._fail("merge", f"{path} does not exist", i)
+            try:
+                msrc = open_source(path)
+            except WizError as e:
+                self._fail("merge", str(e), i)
+            label = f"vec({path_text}, {source}, {new})"
+            if msrc.ntr != self.src.ntr:
+                self._fail("merge", f"{label}: {path_text} has {msrc.ntr} traces, the "
+                                    f"primary has {self.src.ntr}", i)
+            if source not in msrc.vector_names:
+                self._fail("merge", f"{label}: {path_text} has no vector {source} "
+                                    f"(vectors: {', '.join(msrc.vector_names)})", i)
+            if new in out.vectors:
+                self._fail("merge", f"{label}: vector {new} already exists in the stream", i)
+            lacking = [k for k in match if k not in msrc.attributes]
+            if lacking:
+                self._fail("merge", f"{label}: {path_text} has no match key(s) "
+                                    f"{', '.join(lacking)} (match={','.join(match)})", i)
+            self._check_match(label, path_text, idx, cols, msrc.columns(match), match, i)
+            out.vectors[new] = {"type": "f32"}
+            self.merges.append(_Merge(text, path, msrc, source, new))
+
+    def _check_match(self, label, name, idx, cols, mcols, match, i) -> None:
+        """Match keys must agree at every selected trace (the sort permutes both alike)."""
+        if not len(idx):
+            return
+        differ = np.zeros(len(idx), dtype=bool)
+        for k in match:
+            differ |= np.asarray(cols[k])[idx] != np.asarray(mcols[k])[idx]
+        if not differ.any():
+            return
+        j = int(idx[np.argmax(differ)])
+        prim = " ".join(f"{k}={format_number(np.asarray(cols[k])[j])}" for k in match)
+        other = " ".join(f"{k}={format_number(np.asarray(mcols[k])[j])}" for k in match)
+        order = (f"sorted_by {','.join(self.src.sort_keys)}" if self.src.sort_keys
+                 else "trace order")
+        self._fail("merge", f"{label}: match keys differ at trace {j} (primary {prim}, "
+                            f"{name} {other}); resort {name} to the primary's order "
+                            f"({order}) or check match=", i)
 
     def _selection(self, extra: list[str]) -> tuple[np.ndarray, dict]:
         """Indices of the selected traces, plus the requested columns (full length)."""
         sels = self.values["select"] or []
+        if self._idx is not None:
+            return self._idx, self.src.columns(extra)
         names = list(dict.fromkeys([s.key for s in sels] + extra))
         cols = self.src.columns(names)
         if not sels:
@@ -131,6 +230,14 @@ class In(Module):
 
     def generate(self):
         return self._generate()
+
+    def _read(self, index):
+        """Primary vectors and headers plus merged vectors, for an ascending index."""
+        vecs, hdr = self.src.read(index, self.vec_names)
+        for m in self.merges:
+            mv, _ = m.src.read(index, [m.source], headers=False)
+            vecs[m.new] = mv[m.source]
+        return vecs, hdr
 
     def _generate(self, order: list[str] | None = None):
         """Selected traces as gathers; with order, sorted by those keys first.
@@ -150,24 +257,21 @@ class In(Module):
                 self.log.warning("%s: warning: the selection matched no traces", self.name)
         else:
             self.log.info("%s: %s: %d traces", self.name, file, src.ntr)
-
-        vec = self.values["vector"]
-
-        def read(index):
-            return src.read(index, vec)
+        for m in self.merges:
+            self.log.info("%s: merging %s from %s as %s", self.name, m.source, m.path, m.new)
 
         if order:
             idx = idx[sort_permutation({k: np.asarray(cols[k])[idx] for k in need}, order)]
         if k0 is not None:
             keys = np.asarray(cols[k0])[idx]
             for run in runs(keys):
-                data, hdr = read_ordered(read, idx[run])
-                yield Gather((keys[run.start].item(),), hdr, data)
+                vecs, hdr = read_ordered(self._read, idx[run])
+                yield Gather((keys[run.start].item(),), hdr, vecs)
         else:
             step = self.values["chunk"]
             for a in range(0, len(idx), step):
-                data, hdr = read_ordered(read, idx[a:a + step])
-                yield Gather(None, hdr, data)
+                vecs, hdr = read_ordered(self._read, idx[a:a + step])
+                yield Gather(None, hdr, vecs)
 
 
 # ----------------------------------------------------------------------------
@@ -181,10 +285,11 @@ class Out(Module):
         Param("file", "path", required=True, help="output path"),
         Param("format", "str", choices=("wiz", "su"),
               help="wiz or su; default from the extension (.su), else wiz"),
-        Param("drop", "keys", help="attributes to leave out"),
+        Param("drop_attributes", "keys", help="attributes to leave out"),
         Param("overwrite", "bool", default=False, help="replace an existing output"),
-        Param("vector", "str", default=DEFAULT_VECTOR,
-              help="vector name the samples are written under (wiz output)"),
+        Param("vectors", "vectors", help="vectors to write (wiz output; default: all)"),
+        Param("vector", "vector",
+              help="the one vector an SU output exports (default: TRACE)"),
     )
 
     def __init__(self, *args, **kwargs):
@@ -196,16 +301,14 @@ class Out(Module):
     def validate(self, info):
         path = self.values["file"]
         fmt = self.values["format"] or ("su" if path.suffix.lower() == ".su" else "wiz")
-        if not is_vector_name(self.values["vector"]):
-            raise ParamError(self.name, "vector", f"parameter 'vector': "
-                             f"{self.values['vector']!r} is not a valid vector name "
-                             f"([A-Z][A-Z0-9_]*)", at_value=True)
-        drop = self.values["drop"] or []
+        drop = self.values["drop_attributes"] or []
         if drop:
-            self.require_attributes(info, drop, param="drop")
+            self.require_attributes(info, drop, param="drop_attributes")
             if "wiz_id" in drop:
-                raise ParamError(self.name, "drop", "parameter 'drop': wiz_id is managed by "
-                                 "wiz and cannot be dropped", at_value=True)
+                raise ParamError(self.name, "drop_attributes", "parameter 'drop_attributes': "
+                                 "wiz_id is managed by wiz and cannot be dropped",
+                                 at_value=True)
+        self._choose_vectors(info, fmt)
         if not path.parent.is_dir():
             raise ParamError(self.name, "file", f"parameter 'file': directory "
                              f"{path.parent} does not exist", at_value=True)
@@ -226,6 +329,24 @@ class Out(Module):
         self.sorted_by = sort or None
         return info.replace()
 
+    def _choose_vectors(self, info, fmt: str) -> None:
+        chosen = self.values["vectors"]
+        if fmt == "wiz":
+            if self.values["vector"] is not None:
+                raise ParamError(self.name, "vector", "parameter 'vector': only used with "
+                                 "format=su; use vectors= to choose what a wiz output writes")
+            self.out_vectors = list(chosen or info.vectors)
+            return
+        if chosen is not None and len(chosen) != 1:
+            raise ParamError(self.name, "vectors", "parameter 'vectors': format=su writes "
+                             "exactly one vector; choose it with vector=", at_value=True)
+        vec = self.values["vector"] or (chosen[0] if chosen else DEFAULT_VECTOR)
+        if vec not in info.vectors:
+            raise ParamError(self.name, None, f"format=su exports one vector: "
+                             f"{info.vector_problem(vec)}; choose one with vector=")
+        self.out_vectors = [vec]
+        self.left_out = [v for v in info.vectors if v != vec]
+
     def _history(self) -> dict:
         job = str(Path(self.origin.path).resolve()) if self.origin else None
         mods = self.flow.modules if self.flow else [self]
@@ -237,6 +358,8 @@ class Out(Module):
         if self.fmt == "wiz":
             w = DatasetWriter(path, nt=info.nt, dt=info.dt, t0=info.t0,
                               sorted_by=self.sorted_by, overwrite=self.values["overwrite"])
+            for v in self.out_vectors:
+                w.define_vector(v)
             for n in self.names:
                 if n == "wiz_id":
                     continue
@@ -245,6 +368,9 @@ class Out(Module):
             w.add_history(**self._history())
             self._writer = w
         else:
+            if self.left_out:
+                self.log.warning("%s: warning: SU holds one vector; writing %s, leaving out: "
+                                 "%s", self.name, self.out_vectors[0], ", ".join(self.left_out))
             if self.lost:
                 self.log.warning("%s: warning: attributes not representable in SU are "
                                  "not written: %s", self.name, ", ".join(self.lost))
@@ -261,9 +387,10 @@ class Out(Module):
                            f"announced by the stream")
         cols = {n: g.headers[n] for n in self.names}
         if self._writer is not None:
-            self._writer.append({self.values["vector"]: g.data}, cols)
+            self._writer.append({v: g.vectors[v] for v in self.out_vectors}, cols)
         else:
-            rec = encode_su(cols, g.data, self.dt_us, self.info.t0, "<", self._lossy)
+            rec = encode_su(cols, g.vectors[self.out_vectors[0]], self.dt_us, self.info.t0,
+                            "<", self._lossy)
             self._su[1].write(rec.tobytes())
         self.ntr += g.ntr
         yield g

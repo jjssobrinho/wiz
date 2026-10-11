@@ -66,7 +66,7 @@ class Sort(Module):
     def finish(self):
         keys = self.values["keys"]
         hdr = {k: np.concatenate([g.headers[k] for g in self.buf]) for k in self.buf[0].headers}
-        data = np.concatenate([g.data for g in self.buf])
+        data = np.concatenate([g.vectors["TRACE"] for g in self.buf])
         order = np.lexsort([hdr[k] for k in reversed(keys)])
         hdr = {k: v[order] for k, v in hdr.items()}
         data = data[order]
@@ -125,7 +125,7 @@ class Qcamp(Module):
         t1 = self.values["to"].evaluate(g.headers, g.ntr)
         t = np.arange(g.nt) * self.dt
         win = (t >= t0[:, None]) & (t <= t1[:, None])
-        rms = np.sqrt((g.data ** 2 * win).sum(1) / np.maximum(win.sum(1), 1))
+        rms = np.sqrt((g.vectors["TRACE"] ** 2 * win).sum(1) / np.maximum(win.sum(1), 1))
         g.headers[self.values["out"]] = rms.astype(np.float32)
         yield g
 
@@ -188,11 +188,12 @@ def test_demo_parses_and_validates():
     src, srt, attr, qc, lst, out = flow.modules
     assert src.values["file"] == Path("marm.wiz")
     assert [str(x) for x in src.values["select"]] == ["range(tracf, 1, 120, 10)"]
-    assert srt.values == {"keys": ["fldr", "offset"]}
+    assert srt.values == {"keys": ["fldr", "offset"], "drop": None}
     assert attr.values["expr"] == Expr("1000*sqrt((2*450)**2 + offset**2)/1500")
     assert attr.values["names"] is None
     assert qc.values["to"].names == ("wb_twt",)
-    assert lst.values == {"keys": ["fldr", "offset", "wb_twt", "rms_wb"], "every": 24}
+    assert lst.values == {"keys": ["fldr", "offset", "wb_twt", "rms_wb"], "every": 24,
+                          "drop": None}
 
     infos = flow.validate()
     assert not infos[0].grouped and infos[1].grouped
@@ -425,10 +426,11 @@ def test_cli_dry_run(tmp_path, capsys):
     out = capsys.readouterr().out
     assert f"{job}: 5 steps, valid" in out
     assert "[1] tjob_in file=" in out and "(line 1)" in out
-    assert "[2] tjob_sort keys=fldr,offset  (line 2)" in out
+    assert "[2] tjob_sort keys=fldr,offset  — barrier  (line 2)" in out
     # blanks inside parentheses need no quotes, so the value is written back bare
     assert ('[3] tjob_attributes add name=wb_twt units=ms '
-            'expr=1000*sqrt(900**2 + offset**2)/1500') in out
+            'expr=1000*sqrt(900**2 + offset**2)/1500  — 1:1') in out
+    assert "    vectors: TRACE" in out
     assert "sort unknown  grouped no" in out
     assert "sort fldr,offset  grouped yes" in out
     assert "+wb_twt(f32)" in out and "+rms_wb(f32)" in out

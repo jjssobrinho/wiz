@@ -15,12 +15,13 @@ from wiz.su import SU_KEYS, detect_su, open_su, wiz2su
 EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "marmousi_qc.job"
 REAL_SU = os.environ.get("WIZ_TEST_SU")
 
-# "<step> <name>  gathers_in  gathers_out  traces_in  traces_out  seconds"
-ROW = re.compile(r"^(\d+) (\S+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+[\d.]+$")
+# "<step> <name>  <behavior>  gathers_in  gathers_out  traces_in  traces_out  seconds"
+ROW = re.compile(r"^(\d+) (\S+)\s+(\S+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+[\d.]+$")
 
 
 def summary_rows(log: str) -> list[tuple]:
-    return [(int(m[1]), m[2], *map(int, m.groups()[2:]))
+    """(step, name, gathers_in, gathers_out, traces_in, traces_out) per summary row."""
+    return [(int(m[1]), m[2], *map(int, m.groups()[3:]))
             for m in map(ROW.match, log.splitlines()) if m]
 
 

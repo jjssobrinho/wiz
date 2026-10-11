@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Callable
 
 from ..dataset import WizError
+from .effects import apply_effects
 from .gather import StreamInfo
 from .module import Module
 
@@ -65,6 +66,17 @@ class Fused(Module):
     def job_line(self) -> str:
         return " + ".join(p.job_line() for p in self.parts)
 
+    def behavior(self) -> str:
+        return "fused"
+
+    @property
+    def drops(self) -> list[str]:
+        """Vectors removed (drop=) by any of the parts, applied to the fused output."""
+        out = []
+        for p in self.parts:
+            out += [v for v in p.values.get("drop") or [] if v not in out]
+        return out
+
     def check_input(self, info):
         pass  # each part checks its own input in validate()
 
@@ -73,7 +85,7 @@ class Fused(Module):
         for p in self.parts:
             try:
                 p.check_input(info)
-                info = p.validate(info)
+                info = apply_effects(p, info, p.validate(info))
             except WizError as e:
                 raise tag(e, p)
             self.part_infos.append(info)

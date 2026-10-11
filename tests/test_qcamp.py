@@ -61,7 +61,7 @@ def test_rms_constant_window_hand_computed(tmp_path):
 def test_gathers_pass_through_unchanged(tmp_path):
     ds = make_ramp(tmp_path / "a.wiz")
     flow, cap, _ = run_qc(ds, **{"from": "0", "to": "400", "out": "rms"})
-    np.testing.assert_array_equal(np.concatenate([g.data for g in cap.gathers]), ds.traces)
+    np.testing.assert_array_equal(np.concatenate([g.vectors["TRACE"] for g in cap.gathers]), ds.traces)
     assert [g.key for g in cap.gathers] == [(1,), (2,)]
     for name in ("fldr", "tracf", "wb", "wiz_id"):
         np.testing.assert_array_equal(np.concatenate([g.headers[name] for g in cap.gathers]),

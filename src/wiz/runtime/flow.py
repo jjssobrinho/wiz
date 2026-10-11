@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Iterable, Iterator
 
 from ..dataset import WizError
+from .effects import apply_effects
 from .errors import JobError, ParamError
 from .gather import Gather, StreamInfo
 from .module import Module
@@ -31,6 +32,7 @@ log = logging.getLogger("wiz.flow")
 class ModuleStats:
     name: str
     step: int = 0           # 1-based position of the (first) module in the user's flow
+    behavior: str = ""      # 1:1, barrier, fused, ...
     gathers_in: int = 0
     gathers_out: int = 0
     traces_in: int = 0
@@ -83,11 +85,13 @@ class Flow:
             try:
                 m.check_input(info)
                 out = m.validate(info)
+                if not isinstance(out, StreamInfo):
+                    raise WizError(f"validate() returned {type(out).__name__}, "
+                                   f"expected StreamInfo")
+                if not hasattr(m, "parts"):          # fused steps apply effects per part
+                    out = apply_effects(m, info, out)
             except WizError as e:
                 raise self._error(m, _msg(e), e) from None
-            if not isinstance(out, StreamInfo):
-                raise self._error(m, f"validate() returned {type(out).__name__}, "
-                                     f"expected StreamInfo")
             infos.append(out)
             info = out
         self.infos = infos
@@ -103,7 +107,7 @@ class Flow:
         preceded by log_header (e.g. the job file text).
         """
         infos = self.validate()
-        stats = [ModuleStats(m.name, (m.step or 0) + 1) for m in self.steps]
+        stats = [ModuleStats(m.name, (m.step or 0) + 1, m.behavior()) for m in self.steps]
         handlers = [logging.StreamHandler(sys.stderr)]
         handlers[0].setFormatter(logging.Formatter("%(message)s"))
         if log_path is not None:
@@ -144,6 +148,7 @@ class Flow:
     def _execute(self, infos, stats, start, interval, state) -> None:
         steps = self.steps
         n = len(steps)
+        drops = [getattr(m, "drops", None) or m.values.get("drop") or [] for m in steps]
 
         def pull(i: int, it: Iterator[Gather], g_in: Gather | None) -> None:
             """Drain module i's output iterator, pushing each gather downstream."""
@@ -161,6 +166,9 @@ class Flow:
                     raise self._error(steps[i], f"failed{_on(g_in)}: "
                                                 f"{type(e).__name__}: {e}", e) from e
                 st.seconds += time.perf_counter() - t
+                if drops[i] and isinstance(g, Gather):
+                    for v in drops[i]:
+                        g.vectors.pop(v, None)
                 self._check_output(i, g, infos[i])
                 st.gathers_out += 1
                 st.traces_out += g.ntr
@@ -196,6 +204,9 @@ class Flow:
             g.validate()
         except WizError as e:
             raise self._error(m, f"produced an invalid gather: {e}") from None
+        if set(g.vectors) != set(info.vectors):
+            raise self._error(m, f"produced gather {g.key} with vectors {sorted(g.vectors)}, "
+                                 f"but validate() declared {sorted(info.vectors)}")
         if g.nt != info.nt:
             raise self._error(m, f"produced gather {g.key} with nt={g.nt}, "
                                  f"but validate() declared nt={info.nt}")
@@ -211,11 +222,12 @@ class Flow:
 
     def _summary(self, stats: list[ModuleStats], elapsed: float, ok: bool) -> None:
         w = max(len("module"), *(len(f"{s.step} {s.name}") for s in stats))
-        head = (f"{'module':<{w}}  {'gathers in':>10}  {'gathers out':>11}  "
+        b = max(len("behavior"), *(len(s.behavior) for s in stats))
+        head = (f"{'module':<{w}}  {'behavior':<{b}}  {'gathers in':>10}  {'gathers out':>11}  "
                 f"{'traces in':>10}  {'traces out':>10}  {'seconds':>8}")
         lines = [head, "-" * len(head)]
         for s in stats:
-            lines.append(f"{f'{s.step} {s.name}':<{w}}  {s.gathers_in:>10}  "
+            lines.append(f"{f'{s.step} {s.name}':<{w}}  {s.behavior:<{b}}  {s.gathers_in:>10}  "
                          f"{s.gathers_out:>11}  {s.traces_in:>10}  {s.traces_out:>10}  "
                          f"{s.seconds:>8.3f}")
         status = "done" if ok else "FAILED"

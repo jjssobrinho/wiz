@@ -65,6 +65,13 @@ def _attr_list(attrs: dict, prev: dict | None) -> list[str]:
     return items
 
 
+def _vector_list(vecs: dict, prev: dict | None) -> str:
+    items = [("+" if prev is not None and v not in prev else "") + v for v in vecs]
+    if prev is not None:
+        items += [f"-{v}" for v in prev if v not in vecs]
+    return " ".join(items)
+
+
 def _dry_run(path: str, flow) -> None:
     infos = flow.validate()
     print(f"{path}: {len(flow.modules)} steps, valid")
@@ -76,16 +83,20 @@ def _dry_run(path: str, flow) -> None:
             rows[-1] = (rows[-1][0], rows[-1][1], step)
         else:
             rows.append((step, info, None))
-    prev = None
+    prev = prev_vecs = None
+    fused_parts = {id(p) for step in flow.steps for p in getattr(step, "parts", ())}
     for m, info, fused in rows:
         line = f"  (line {m.origin.line})" if m.origin else ""
-        print(f"\n[{m.step + 1}] {m.job_line()}{line}")
+        behavior = "fused" if id(m) in fused_parts and not m.is_source else m.behavior()
+        print(f"\n[{m.step + 1}] {m.job_line()}  — {behavior}{line}")
         if fused is not None:
             print(f"    fused: {fused.name} runs as one step; {fused.fused_note}")
         t0 = "per-trace" if info.t0 is None else f"{info.t0:g} ms"
         sort = ",".join(info.sort_keys) if info.sort_keys else "unknown"
         print(f"    nt {info.nt}  dt {info.dt:g} ms  t0 {t0}  sort {sort}  "
               f"grouped {'yes' if info.grouped else 'no'}")
+        print(f"    vectors: {_vector_list(info.vectors, prev_vecs)}")
+        prev_vecs = info.vectors
         items = _attr_list(info.attributes, prev)
         body = textwrap.fill(" ".join(items), width=88, initial_indent="      ",
                              subsequent_indent="      ", break_on_hyphens=False)
@@ -114,7 +125,13 @@ def module_reference(classes) -> str:
     def cell(text: str) -> str:
         return text.replace("|", "\\|")
 
-    out = []
+    from .runtime.module import COMMON_PARAMS
+
+    out = ["Every module also accepts:", "",
+           "| parameter | type | description |", "|-----------|------|-------------|"]
+    for prm in COMMON_PARAMS:
+        out.append(f"| `{prm.name}` | {prm.type} | {cell(prm.help)} |")
+    out.append("")
     for cls in classes:
         d = cls.describe()
         facts = ["source" if d["is_source"] else f"trace behavior `{d['trace_behavior']}`"]
@@ -126,6 +143,8 @@ def module_reference(classes) -> str:
                 "| parameter | type | default | description |",
                 "|-----------|------|---------|-------------|"]
         for prm in d["params"]:
+            if prm["common"]:
+                continue
             name = f"`{prm['name']}`" + (" **required**" if prm["required"] else "")
             default = "" if prm["default"] is None else f"`{format_value(prm['default'])}`"
             desc = prm["help"]

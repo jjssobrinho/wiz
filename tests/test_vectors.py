@@ -214,10 +214,10 @@ def test_attribute_names(tmp_path, name, ok):
         with pytest.raises(WizError, match=match):
             w.define(name, "f32")
     with pytest.raises(WizError, match="not a valid attribute name"):
-        Flow([In(file=ds.path, vector="RAW"), Attributes("add", name=name, value=1)]).validate()
+        Flow([In(file=ds.path, vectors="RAW"), Attributes("add", name=name, value=1)]).validate()
     with pytest.raises(WizError, match="cannot be used as an attribute name"):
-        Flow([In(file=ds.path, vector="RAW"),
-              Qcamp(**{"from": "0", "to": "1", "out": name})]).validate()
+        Flow([In(file=ds.path, vectors="RAW"),
+              Qcamp(**{"from": "0", "to": "1", "out": name, "vector": "RAW"})]).validate()
 
 
 def test_attribute_name_rule_in_writer_headers(tmp_path):
@@ -269,7 +269,7 @@ def test_v01_through_flow_and_wiz2su(v01, tmp_path):
     cap = Capture()
     Flow([In(file=v01), cap]).run(progress_interval=1e9)
     assert [g.key for g in cap.gathers] == [(1,), (2,)]
-    np.testing.assert_array_equal(np.concatenate([g.data for g in cap.gathers]),
+    np.testing.assert_array_equal(np.concatenate([g.vectors["TRACE"] for g in cap.gathers]),
                                   expected_fixture())
     with pytest.warns(UserWarning) as rec:   # wb_twt is not SU; sx = 1025.5 has no scalco
         wiz.wiz2su(v01, tmp_path / "x.su")
@@ -380,17 +380,21 @@ def test_info_lists_vectors(tmp_path, capsys):
 
 
 def test_flow_vector_selection(tmp_path):
+    from wiz.modules.traces import Traces
     ds, data = make_multi(tmp_path / "m.wiz")
-    Flow([In(file=ds.path, vector="FILT"), Out(file=tmp_path / "o.wiz", vector="OUT")]).run(
-        progress_interval=1e9)
+    Flow([In(file=ds.path, vectors="FILT"),
+          Traces("rename", **{"from": "FILT", "to": "OUT"}),
+          Out(file=tmp_path / "o.wiz")]).run(progress_interval=1e9)
     out = wiz.open(tmp_path / "o.wiz")
     assert list(out.vectors()) == ["OUT"]
     np.testing.assert_array_equal(out.vector("OUT"), data["FILT"])
-    with pytest.raises(WizError, match=r"parameter 'vector': .* has no vector 'TRACE' "
+    flow = Flow([In(file=ds.path)])
+    assert list(flow.validate()[0].vectors) == ["RAW", "FILT"]          # default: all
+    with pytest.raises(WizError, match=r"parameter 'vectors': .* has no vector\(s\) TRACE "
                                        r"\(vectors: RAW, FILT\)"):
-        Flow([In(file=ds.path)]).validate()
-    with pytest.raises(WizError, match="not a valid vector name"):
-        Flow([In(file=ds.path, vector="RAW"), Out(file=tmp_path / "p.wiz", vector="out")]).validate()
-    tr = make_su(tmp_path / "a.su")
-    with pytest.raises(WizError, match="has no vector 'RAW' \\(vectors: TRACE\\)"):
-        Flow([In(file=tmp_path / "a.su", vector="RAW")]).validate()
+        Flow([In(file=ds.path, vectors="TRACE")]).validate()
+    with pytest.raises(WizError, match="'out' is not a vector name"):
+        Out(file=tmp_path / "p.wiz", vectors="out")
+    make_su(tmp_path / "a.su")
+    with pytest.raises(WizError, match="has no vector\\(s\\) RAW \\(vectors: TRACE\\)"):
+        Flow([In(file=tmp_path / "a.su", vectors="RAW")]).validate()
