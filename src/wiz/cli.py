@@ -48,10 +48,20 @@ def _attr_list(attrs: dict, prev: dict | None) -> list[str]:
 def _dry_run(path: str, flow) -> None:
     infos = flow.validate()
     print(f"{path}: {len(flow.modules)} steps, valid")
+    rows = []  # (module, info after it, fused step it ends) in the user's order
+    for step, info in zip(flow.steps, infos):
+        parts = getattr(step, "parts", None)
+        if parts:
+            rows += [(p, pi, None) for p, pi in zip(parts, step.part_infos)]
+            rows[-1] = (rows[-1][0], rows[-1][1], step)
+        else:
+            rows.append((step, info, None))
     prev = None
-    for i, (m, info) in enumerate(zip(flow.modules, infos), 1):
+    for m, info, fused in rows:
         line = f"  (line {m.origin.line})" if m.origin else ""
-        print(f"\n[{i}] {m.job_line()}{line}")
+        print(f"\n[{m.step + 1}] {m.job_line()}{line}")
+        if fused is not None:
+            print(f"    fused: {fused.name} runs as one step; {fused.fused_note}")
         t0 = "per-trace" if info.t0 is None else f"{info.t0:g} ms"
         sort = ",".join(info.sort_keys) if info.sort_keys else "unknown"
         print(f"    nt {info.nt}  dt {info.dt:g} ms  t0 {t0}  sort {sort}  "

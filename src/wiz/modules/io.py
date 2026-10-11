@@ -10,6 +10,7 @@ from ..dataset import Dataset, DatasetWriter, WizError, _tmp_sibling
 from ..runtime import Gather, Module, Param, StreamInfo, register_module
 from ..runtime.errors import ParamError
 from ..select import combined_mask
+from ..sorting import read_ordered, runs, sort_permutation
 from ..su import SU_KEYS, SuFile, encode_su, su_dt_us
 
 WIZ_ID = {"type": "i64", "hidden": True}
@@ -28,9 +29,9 @@ class _WizSource:
     def columns(self, names) -> dict:
         return {n: self.ds.header(n) for n in names}      # memmaps, nothing copied
 
-    def read(self, idx: np.ndarray):
-        data, hdr = self.ds.read(_as_slice(idx), names=list(self.attributes))
-        return data, hdr
+    def read(self, index):
+        """(data, headers) for a slice or an ascending index array."""
+        return self.ds.read(index, names=list(self.attributes))
 
 
 class _SuSource:
@@ -47,17 +48,12 @@ class _SuSource:
             cols["wiz_id"] = np.arange(self.ntr, dtype=np.int64)
         return cols
 
-    def read(self, idx: np.ndarray):
-        data, hdr = self.su.read(_as_slice(idx))
-        hdr["wiz_id"] = idx.astype(np.int64)  # same identity su2wiz assigns
+    def read(self, index):
+        """(data, headers) for a slice or an ascending index array."""
+        data, hdr = self.su.read(index)
+        ids = np.arange(index.start, index.stop) if isinstance(index, slice) else index
+        hdr["wiz_id"] = np.asarray(ids, dtype=np.int64)  # same identity su2wiz assigns
         return data, hdr
-
-
-def _as_slice(idx: np.ndarray):
-    """A slice when idx is a contiguous run (much faster to read), else idx itself."""
-    if len(idx) and idx[-1] - idx[0] + 1 == len(idx):
-        return slice(int(idx[0]), int(idx[-1]) + 1)
-    return idx
 
 
 @register_module
@@ -107,9 +103,19 @@ class In(Module):
         return np.flatnonzero(combined_mask(sels, cols, self.src.ntr)), cols
 
     def generate(self):
+        return self._generate()
+
+    def _generate(self, order: list[str] | None = None):
+        """Selected traces as gathers; with order, sorted by those keys first.
+
+        The permutation is computed on header columns only; samples are read
+        one gather at a time (in ascending file order within the gather).
+        """
         src = self.src
-        k0 = src.sort_keys[0].lstrip("-") if src.sort_keys else None
-        idx, cols = self._selection([k0] if k0 else [])
+        group = order if order else src.sort_keys
+        k0 = group[0].lstrip("-") if group else None
+        need = [k.lstrip("-") for k in order] if order else ([k0] if k0 else [])
+        idx, cols = self._selection(need)
         file = self.values["file"]
         if self.values["select"]:
             self.log.info("%s: %s: %d of %d traces selected", self.name, file, len(idx), src.ntr)
@@ -118,17 +124,17 @@ class In(Module):
         else:
             self.log.info("%s: %s: %d traces", self.name, file, src.ntr)
 
+        if order:
+            idx = idx[sort_permutation({k: np.asarray(cols[k])[idx] for k in need}, order)]
         if k0 is not None:
-            keys = np.asarray(cols[k0][idx]) if len(idx) else np.empty(0)
-            bounds = np.flatnonzero(keys[1:] != keys[:-1]) + 1
-            for run in np.split(np.arange(len(idx)), bounds):
-                if len(run):
-                    data, hdr = src.read(idx[run])
-                    yield Gather((keys[run[0]].item(),), hdr, data)
+            keys = np.asarray(cols[k0])[idx]
+            for run in runs(keys):
+                data, hdr = read_ordered(src.read, idx[run])
+                yield Gather((keys[run.start].item(),), hdr, data)
         else:
             step = self.values["chunk"]
             for a in range(0, len(idx), step):
-                data, hdr = src.read(idx[a:a + step])
+                data, hdr = read_ordered(src.read, idx[a:a + step])
                 yield Gather(None, hdr, data)
 
 

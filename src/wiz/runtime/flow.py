@@ -5,6 +5,9 @@ module i is handed to module i+1 before module i is asked for its next output,
 so only a few gathers are alive at once (plus whatever modules buffer).
 Every call into a module is timed individually, so the reported seconds are the
 time spent inside that module, excluding its neighbours.
+
+Before validation the planner (see planner.py) may rewrite the user's modules
+into fewer steps, e.g. fusing `in` + `sort`; flow.steps is what actually runs.
 """
 from __future__ import annotations
 
@@ -19,6 +22,7 @@ from ..dataset import WizError
 from .errors import JobError, ParamError
 from .gather import Gather, StreamInfo
 from .module import Module
+from .planner import plan
 
 log = logging.getLogger("wiz.flow")
 
@@ -26,6 +30,7 @@ log = logging.getLogger("wiz.flow")
 @dataclass
 class ModuleStats:
     name: str
+    step: int = 0           # 1-based position of the (first) module in the user's flow
     gathers_in: int = 0
     gathers_out: int = 0
     traces_in: int = 0
@@ -34,42 +39,54 @@ class ModuleStats:
 
 
 class Flow:
-    def __init__(self, modules: Iterable[Module] = ()):
+    """modules: what the user wrote. After validate(), steps: what runs (planned)
+    and infos: the output StreamInfo of each step."""
+
+    def __init__(self, modules: Iterable[Module] = (), optimize: bool = True):
         self.modules: list[Module] = list(modules)
+        self.optimize = optimize
+        self.steps: list[Module] | None = None
         self.infos: list[StreamInfo] | None = None
 
     def add(self, module: Module) -> "Flow":
         self.modules.append(module)
         return self
 
-    def _error(self, i: int, msg: str, exc: BaseException | None = None) -> WizError:
-        """An error about step i, located in the job file when the module has an origin."""
-        m = self.modules[i]
+    def _error(self, m: Module, msg: str, exc: BaseException | None = None) -> WizError:
+        """An error about module m (or the part of a fused step that raised exc),
+        located in the job file when the module has an origin."""
+        m = getattr(exc, "wiz_module", None) or m
         if m.origin is None:
-            return WizError(f"step {i + 1} ({m.name}): {msg}")
+            return WizError(f"step {(m.step or 0) + 1} ({m.name}): {msg}")
         line, col = m.origin.locate(exc)
         return JobError(m.origin.path, line, col, m.name, msg)
 
     # -- validation -----------------------------------------------------------
     def validate(self) -> list[StreamInfo]:
-        """Validate the whole chain without touching data; return each module's output info."""
+        """Plan and validate the whole chain without touching data.
+
+        Returns the output StreamInfo of each step (one per module when no
+        planner rule fired).
+        """
         if not self.modules:
             raise WizError("flow is empty")
-        infos: list[StreamInfo] = []
-        info: StreamInfo | None = None
         for i, m in enumerate(self.modules):
             m.flow, m.step = self, i
             if i == 0 and not m.is_source:
-                raise self._error(i, "a flow must start with a source module")
+                raise self._error(m, "a flow must start with a source module")
             if i > 0 and m.is_source:
-                raise self._error(i, "a source module can only be the first step")
+                raise self._error(m, "a source module can only be the first step")
+        self.steps = plan(self.modules) if self.optimize else list(self.modules)
+        infos: list[StreamInfo] = []
+        info: StreamInfo | None = None
+        for m in self.steps:
             try:
                 m.check_input(info)
                 out = m.validate(info)
             except WizError as e:
-                raise self._error(i, _msg(e), e) from None
+                raise self._error(m, _msg(e), e) from None
             if not isinstance(out, StreamInfo):
-                raise self._error(i, f"validate() returned {type(out).__name__}, "
+                raise self._error(m, f"validate() returned {type(out).__name__}, "
                                      f"expected StreamInfo")
             infos.append(out)
             info = out
@@ -86,7 +103,7 @@ class Flow:
         preceded by log_header (e.g. the job file text).
         """
         infos = self.validate()
-        stats = [ModuleStats(m.name) for m in self.modules]
+        stats = [ModuleStats(m.name, (m.step or 0) + 1) for m in self.steps]
         handlers = [logging.StreamHandler(sys.stderr)]
         handlers[0].setFormatter(logging.Formatter("%(message)s"))
         if log_path is not None:
@@ -105,11 +122,11 @@ class Flow:
         state = {"next_progress": start + progress_interval}
         ok = False
         try:
-            log.info("flow: %s", " -> ".join(m.name for m in self.modules))
+            log.info("flow: %s", " -> ".join(m.name for m in self.steps))
             self._execute(infos, stats, start, progress_interval, state)
             ok = True
         except BaseException:
-            for m in self.modules:
+            for m in self.steps:
                 try:
                     m.abort()
                 except Exception as e:  # keep the original error
@@ -125,7 +142,8 @@ class Flow:
         return stats
 
     def _execute(self, infos, stats, start, interval, state) -> None:
-        n = len(self.modules)
+        steps = self.steps
+        n = len(steps)
 
         def pull(i: int, it: Iterator[Gather], g_in: Gather | None) -> None:
             """Drain module i's output iterator, pushing each gather downstream."""
@@ -138,9 +156,10 @@ class Flow:
                     st.seconds += time.perf_counter() - t
                     return
                 except WizError as e:
-                    raise self._error(i, f"{_msg(e)}{_on(g_in)}", e) from e
+                    raise self._error(steps[i], f"{_msg(e)}{_on(g_in)}", e) from e
                 except Exception as e:
-                    raise self._error(i, f"failed{_on(g_in)}: {type(e).__name__}: {e}") from e
+                    raise self._error(steps[i], f"failed{_on(g_in)}: "
+                                                f"{type(e).__name__}: {e}", e) from e
                 st.seconds += time.perf_counter() - t
                 self._check_output(i, g, infos[i])
                 st.gathers_out += 1
@@ -155,29 +174,30 @@ class Flow:
         def push(i: int, g: Gather) -> None:
             stats[i].gathers_in += 1
             stats[i].traces_in += g.ntr
-            pull(i, self._call(i, self.modules[i].process, g), g)
+            pull(i, self._call(i, steps[i].process, g), g)
 
-        pull(0, self._call(0, self.modules[0].generate), None)
+        pull(0, self._call(0, steps[0].generate), None)
         for i in range(1, n):
-            pull(i, self._call(i, self.modules[i].finish), None)
+            pull(i, self._call(i, steps[i].finish), None)
 
     def _call(self, i: int, fn, *args) -> Iterator[Gather]:
         try:
             return iter(fn(*args))
         except WizError as e:
-            raise self._error(i, _msg(e), e) from e
+            raise self._error(self.steps[i], _msg(e), e) from e
         except Exception as e:
-            raise self._error(i, f"failed: {type(e).__name__}: {e}") from e
+            raise self._error(self.steps[i], f"failed: {type(e).__name__}: {e}", e) from e
 
     def _check_output(self, i: int, g, info: StreamInfo) -> None:
+        m = self.steps[i]
         if not isinstance(g, Gather):
-            raise self._error(i, f"produced {type(g).__name__}, expected Gather")
+            raise self._error(m, f"produced {type(g).__name__}, expected Gather")
         try:
             g.validate()
         except WizError as e:
-            raise self._error(i, f"produced an invalid gather: {e}") from None
+            raise self._error(m, f"produced an invalid gather: {e}") from None
         if g.nt != info.nt:
-            raise self._error(i, f"produced gather {g.key} with nt={g.nt}, "
+            raise self._error(m, f"produced gather {g.key} with nt={g.nt}, "
                                  f"but validate() declared nt={info.nt}")
 
     # -- reporting ------------------------------------------------------------
@@ -190,12 +210,12 @@ class Flow:
                  last.gathers_out, last.traces_out)
 
     def _summary(self, stats: list[ModuleStats], elapsed: float, ok: bool) -> None:
-        w = max(len("module"), *(len(f"{i + 1} {s.name}") for i, s in enumerate(stats)))
+        w = max(len("module"), *(len(f"{s.step} {s.name}") for s in stats))
         head = (f"{'module':<{w}}  {'gathers in':>10}  {'gathers out':>11}  "
                 f"{'traces in':>10}  {'traces out':>10}  {'seconds':>8}")
         lines = [head, "-" * len(head)]
-        for i, s in enumerate(stats):
-            lines.append(f"{f'{i + 1} {s.name}':<{w}}  {s.gathers_in:>10}  "
+        for s in stats:
+            lines.append(f"{f'{s.step} {s.name}':<{w}}  {s.gathers_in:>10}  "
                          f"{s.gathers_out:>11}  {s.traces_in:>10}  {s.traces_out:>10}  "
                          f"{s.seconds:>8.3f}")
         status = "done" if ok else "FAILED"
