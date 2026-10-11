@@ -58,6 +58,7 @@ class Flow:
         infos: list[StreamInfo] = []
         info: StreamInfo | None = None
         for i, m in enumerate(self.modules):
+            m.flow, m.step = self, i
             if i == 0 and not m.is_source:
                 raise self._error(i, "a flow must start with a source module")
             if i > 0 and m.is_source:
@@ -107,6 +108,13 @@ class Flow:
             log.info("flow: %s", " -> ".join(m.name for m in self.modules))
             self._execute(infos, stats, start, progress_interval, state)
             ok = True
+        except BaseException:
+            for m in self.modules:
+                try:
+                    m.abort()
+                except Exception as e:  # keep the original error
+                    log.warning("%s: cleanup failed: %s: %s", m.name, type(e).__name__, e)
+            raise
         finally:
             self._summary(stats, time.monotonic() - start, ok)
             for h in handlers:

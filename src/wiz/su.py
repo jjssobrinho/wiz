@@ -122,45 +122,95 @@ def open_su(path) -> tuple[np.memmap, str, int]:
     return np.memmap(path, dtype=trace_dtype(ns, endian), mode="r"), endian, ns
 
 
+class SuFile:
+    """An SU file opened for reading, seen through the wiz conventions.
+
+    One pass over the headers (in chunks) checks that ns and dt are uniform,
+    finds t0 and decides which fields become attributes. headers()/read()
+    then convert any subset of traces exactly as su2wiz stores them.
+    """
+
+    def __init__(self, path, keep_all: bool = False, chunk: int = 20000):
+        self.path = Path(path)
+        self.mm, self.endian, ns = open_su(path)
+        hdr = self.mm["hdr"]
+        self.ntr = ntr = len(self.mm)
+        if ntr == 0:
+            raise WizError(f"{path}: no traces")
+        candidates = [n for n, _ in SU_FIELDS if n not in DATASET_FIELDS]
+        nonzero: set[str] = set()
+        dt_us = delrt0 = None
+        uniform_delrt = True
+        for a in range(0, ntr, chunk):
+            h = np.array(hdr[a:a + chunk])
+            if np.any(h["ns"] != ns):
+                raise WizError(f"{path}: ns varies between traces")
+            if dt_us is None:
+                dt_us, delrt0 = int(h["dt"][0]), int(h["delrt"][0])
+                if dt_us == 0:
+                    raise WizError(f"{path}: dt is 0 in trace header")
+            if np.any(h["dt"] != dt_us):
+                raise WizError(f"{path}: dt varies between traces")
+            uniform_delrt = uniform_delrt and bool(np.all(h["delrt"] == delrt0))
+            for n in candidates:
+                if n not in nonzero and np.any(h[n] != 0):
+                    nonzero.add(n)
+        self.nt = ns
+        self.dt_us = dt_us
+        self.dt = dt_us / 1000.0
+        self.t0 = float(delrt0) if uniform_delrt else None
+        self.fields = [n for n in candidates if keep_all or n in CORE_FIELDS or n in nonzero]
+
+    def attributes(self) -> dict:
+        """Attribute schema {name: spec} of the converted headers."""
+        out = {}
+        for n in self.fields:
+            out[n] = {"type": wiz_type(n)}
+            if n in TIME_FIELDS:
+                out[n]["units"] = "ms"
+        return out
+
+    def convert(self, h, names=None) -> dict:
+        """Convert structured SU header records to wiz columns."""
+        cols = {}
+        for n in self.fields if names is None else names:
+            if n in COORD_FIELDS:
+                cols[n] = apply_scalar(h[n], h["scalco"])
+            elif n in ELEV_FIELDS:
+                cols[n] = apply_scalar(h[n], h["scalel"])
+            else:
+                cols[n] = np.asarray(h[n]).astype(DTYPES[wiz_type(n)])
+        return cols
+
+    def columns(self, names, chunk: int = 20000) -> dict:
+        """Full converted columns for some fields, read in one chunked pass."""
+        names = list(names)
+        parts: dict[str, list] = {n: [] for n in names}
+        hdr = self.mm["hdr"]
+        for a in range(0, self.ntr, chunk):
+            cols = self.convert(np.array(hdr[a:a + chunk]), names)
+            for n in names:
+                parts[n].append(cols[n])
+        return {n: np.concatenate(parts[n]) for n in names}
+
+    def read(self, index) -> tuple[np.ndarray, dict]:
+        """(float32 data, converted headers) for a slice or integer index array."""
+        rec = np.array(self.mm[index])
+        return rec["data"].astype(np.float32), self.convert(rec["hdr"])
+
+
 def su2wiz(su_path, wiz_path, chunk: int = 20000, overwrite: bool = False,
            keep_all: bool = False) -> Dataset:
     """Convert an SU file to a wiz dataset."""
-    tr, endian, ns = open_su(su_path)
-    hdr = tr["hdr"]
-    ntr = len(tr)
-    if ntr == 0:
-        raise WizError(f"{su_path}: no traces")
-    if np.any(hdr["ns"] != ns):
-        raise WizError(f"{su_path}: ns varies between traces")
-    dt_us = int(hdr["dt"][0])
-    if dt_us == 0:
-        raise WizError(f"{su_path}: dt is 0 in trace header")
-    if np.any(hdr["dt"] != dt_us):
-        raise WizError(f"{su_path}: dt varies between traces")
-    delrt = hdr["delrt"]
-    t0 = float(delrt[0]) if np.all(delrt == delrt[0]) else None
-
-    keep = [n for n, _ in SU_FIELDS
-            if n not in DATASET_FIELDS and (keep_all or n in CORE_FIELDS or np.any(hdr[n] != 0))]
-
-    w = DatasetWriter(wiz_path, nt=ns, dt=dt_us / 1000.0, t0=t0, overwrite=overwrite)
+    su = SuFile(su_path, keep_all=keep_all, chunk=chunk)
+    w = DatasetWriter(wiz_path, nt=su.nt, dt=su.dt, t0=su.t0, overwrite=overwrite)
     try:
-        for n in keep:
-            w.define(n, wiz_type(n), units="ms" if n in TIME_FIELDS else None)
+        for n, spec in su.attributes().items():
+            w.define(n, spec["type"], units=spec.get("units"))
         w.add_history(op="su2wiz", source=str(Path(su_path).resolve()),
-                      endian="little" if endian == "<" else "big")
-        for a in range(0, ntr, chunk):
-            b = min(a + chunk, ntr)
-            h = hdr[a:b]
-            cols = {}
-            for n in keep:
-                if n in COORD_FIELDS:
-                    cols[n] = apply_scalar(h[n], h["scalco"])
-                elif n in ELEV_FIELDS:
-                    cols[n] = apply_scalar(h[n], h["scalel"])
-                else:
-                    cols[n] = np.asarray(h[n]).astype(DTYPES[wiz_type(n)])
-            w.append(tr["data"][a:b], cols)
+                      endian="little" if su.endian == "<" else "big")
+        for a in range(0, su.ntr, chunk):
+            w.append(*su.read(slice(a, min(a + chunk, su.ntr))))
         return w.close()
     except BaseException:
         w.abort()
@@ -181,6 +231,51 @@ def _to_su_int(name: str, vals: np.ndarray, code: str, lossy: set) -> np.ndarray
     return r.astype(code)
 
 
+def su_dt_us(nt: int, dt: float) -> int:
+    """SU dt (microseconds) for a dataset, or WizError if SU cannot hold it."""
+    if nt > 65535:
+        raise WizError(f"nt={nt} exceeds the SU limit of 65535")
+    dt_us = dt * 1000.0
+    if abs(dt_us - round(dt_us)) > 1e-6 or not 0 < round(dt_us) <= 65535:
+        raise WizError(f"dt={dt} ms is not representable as an SU dt in microseconds")
+    return int(round(dt_us))
+
+
+def encode_su(cols, data, dt_us: int, t0, endian: str = "<",
+              lossy: set | None = None) -> np.ndarray:
+    """Build SU trace records from wiz columns (non-SU names are ignored).
+
+    Scalars are re-applied to coordinates and elevations; float values that
+    had to be rounded into integer fields are reported in lossy.
+    """
+    lossy = set() if lossy is None else lossy
+    data = np.asarray(data)
+    n, ns = data.shape
+    codes = dict(SU_FIELDS)
+    rec = np.zeros(n, dtype=trace_dtype(ns, endian))
+    h = rec["hdr"]
+    h["ns"] = ns
+    h["dt"] = dt_us
+    sc = np.asarray(cols["scalco"]) if "scalco" in cols else 0
+    se = np.asarray(cols["scalel"]) if "scalel" in cols else 0
+    for name, code in SU_FIELDS:
+        if name not in cols or name in DATASET_FIELDS:
+            continue
+        if code == "f4":
+            h[name] = np.asarray(cols[name])
+            continue
+        vals = np.asarray(cols[name], dtype=np.float64)
+        if name in COORD_FIELDS:
+            vals = remove_scalar(vals, sc)
+        elif name in ELEV_FIELDS:
+            vals = remove_scalar(vals, se)
+        h[name] = _to_su_int(name, vals, code, lossy)
+    if "delrt" not in cols and t0:
+        h["delrt"] = _to_su_int("delrt", np.full(n, t0), "i2", lossy)
+    rec["data"] = data
+    return rec
+
+
 def wiz2su(wiz_path, su_path, endian: str = "<", chunk: int = 20000,
            overwrite: bool = False) -> None:
     """Convert a wiz dataset to an SU file. Non-SU attributes are dropped."""
@@ -190,48 +285,22 @@ def wiz2su(wiz_path, su_path, endian: str = "<", chunk: int = 20000,
     if su_path.exists() and not overwrite:
         raise WizError(f"{su_path} already exists (use overwrite=True)")
     ds = Dataset.open(wiz_path)
-    ns = ds.nt
-    if ns > 65535:
-        raise WizError(f"nt={ns} exceeds the SU limit of 65535")
-    dt_us = ds.dt * 1000.0
-    if abs(dt_us - round(dt_us)) > 1e-6 or not 0 < round(dt_us) <= 65535:
-        raise WizError(f"dt={ds.dt} ms is not representable as an SU dt in microseconds")
-    dt_us = int(round(dt_us))
+    dt_us = su_dt_us(ds.nt, ds.dt)
 
     custom = sorted(n for n in ds.attributes() if n not in SU_KEYS)
     if custom:
         warnings.warn(f"wiz2su: attributes not representable in SU were dropped: {custom}",
                       stacklevel=2)
 
-    present = {n for n, _ in SU_FIELDS if ds.has(n)}
-    codes = dict(SU_FIELDS)
-    dtype = trace_dtype(ns, endian)
+    present = [n for n, _ in SU_FIELDS if ds.has(n)]
     lossy: set[str] = set()
     tmp = _tmp_sibling(su_path)
     try:
         with tmp.open("wb") as f:
             for a in range(0, ds.ntr, chunk):
                 b = min(a + chunk, ds.ntr)
-                rec = np.zeros(b - a, dtype=dtype)
-                h = rec["hdr"]
-                h["ns"] = ns
-                h["dt"] = dt_us
-                sc = np.array(ds.header("scalco")[a:b]) if "scalco" in present else 0
-                se = np.array(ds.header("scalel")[a:b]) if "scalel" in present else 0
-                for n in present:
-                    vals = np.array(ds.header(n)[a:b], dtype=np.float64)
-                    if n in COORD_FIELDS:
-                        vals = remove_scalar(vals, sc)
-                    elif n in ELEV_FIELDS:
-                        vals = remove_scalar(vals, se)
-                    if codes[n] == "f4":
-                        h[n] = np.asarray(ds.header(n)[a:b])
-                    else:
-                        h[n] = _to_su_int(n, vals, codes[n], lossy)
-                if "delrt" not in present and ds.t0:
-                    h["delrt"] = _to_su_int("delrt", np.full(b - a, ds.t0), "i2", lossy)
-                rec["data"] = ds.traces[a:b]
-                f.write(rec.tobytes())
+                cols = {n: np.asarray(ds.header(n)[a:b]) for n in present}
+                f.write(encode_su(cols, ds.traces[a:b], dt_us, ds.t0, endian, lossy).tobytes())
         os.replace(tmp, su_path)
     except BaseException:
         tmp.unlink(missing_ok=True)

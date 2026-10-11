@@ -186,7 +186,8 @@ def test_demo_parses_and_validates():
     assert [m.label for m in flow.modules] == [
         "in", "sort", "attributes add", "qcamp", "list", "out"]
     src, srt, attr, qc, lst, out = flow.modules
-    assert src.values == {"file": Path("marm.wiz"), "select": "range(tracf, 1, 120, 10)"}
+    assert src.values["file"] == Path("marm.wiz")
+    assert [str(x) for x in src.values["select"]] == ["range(tracf, 1, 120, 10)"]
     assert srt.values == {"keys": ["fldr", "offset"]}
     assert attr.values["expr"] == Expr("1000*sqrt((2*450)**2 + offset**2)/1500")
     assert attr.values["names"] is None
@@ -224,12 +225,12 @@ def test_comments_blanks_and_continuation():
             '     tag=x\n')
     steps = parse_job(text, "t.job")
     assert [s.module for s in steps] == ["in", "list"]
-    assert steps[0].params["file"].text == "a.wiz"
+    assert steps[0].params["file"][0].text == "a.wiz"
     lst = steps[1]
-    assert lst.params["keys"].text == "fldr,offset"
+    assert lst.params["keys"][0].text == "fldr,offset"
     assert (lst.line, lst.col) == (4, 1)
     # tokens after a continuation keep their own physical positions
-    ev, tag = lst.params["every"], lst.params["tag"]
+    ev, tag = lst.params["every"][0], lst.params["tag"][0]
     assert (ev.key_line, ev.key_col, ev.line, ev.col) == (5, 3, 5, 9)
     assert (tag.key_line, tag.key_col, tag.line, tag.col) == (6, 6, 6, 10)
 
@@ -237,17 +238,17 @@ def test_comments_blanks_and_continuation():
 def test_quotes_and_parentheses():
     text = r'm a="x # not a comment" b="say \"hi\" \\ ok" c=f(a, g(b, c)) d="" e=(1)'
     p = parse_job(text)[0].params
-    assert p["a"].text == "x # not a comment" and p["a"].quoted
-    assert p["b"].text == r'say "hi" \ ok'
-    assert p["c"].text == "f(a, g(b, c))" and not p["c"].quoted
-    assert p["d"].text == "" and p["d"].quoted
-    assert p["e"].text == "(1)"
-    assert p["c"].col == col(text, "f(a")
+    assert p["a"][0].text == "x # not a comment" and p["a"][0].quoted
+    assert p["b"][0].text == r'say "hi" \ ok'
+    assert p["c"][0].text == "f(a, g(b, c))" and not p["c"][0].quoted
+    assert p["d"][0].text == "" and p["d"][0].quoted
+    assert p["e"][0].text == "(1)"
+    assert p["c"][0].col == col(text, "f(a")
 
 
 def test_backslash_inside_quotes_is_literal_unless_escaping():
     p = parse_job(r'm path="C:\data\x.su"')[0].params
-    assert p["path"].text == r"C:\data\x.su"
+    assert p["path"][0].text == r"C:\data\x.su"
 
 
 @pytest.mark.parametrize("line, sub, msg", [
@@ -261,7 +262,6 @@ def test_backslash_inside_quotes_is_literal_unless_escaping():
     ('in file="abc', '"', "unterminated string"),
     ("in select=range(a, (b, 1)", "(a", "unclosed '('"),
     ("in select=a)", ")", "unbalanced ')'"),
-    ("in a=1 b=2 a=3", "a=3", "parameter 'a' given twice (first at line 2, col 4)"),
     ("in add more x=1", "more", "unexpected word 'more'; parameters are written key=value"),
     ("in x=1 add", "add", "unexpected word 'add'"),
     ('in "quoted"', '"', "unexpected quoted string"),
@@ -299,6 +299,15 @@ def test_unknown_parameter_with_suggestion():
     msg = error(text)
     assert msg.startswith(f"demo.job:5:{col(line, 'form')}: qcamp: unknown parameter "
                           f"'form' (did you mean 'from'?)")
+
+
+def test_repeated_parameter_only_if_multiple():
+    line = "list keys=fldr every=2 keys=tracf"
+    assert error("in file=a\n" + line) == (
+        f"demo.job:2:{col(line, 'keys=tracf')}: list: parameter 'keys' given twice "
+        f"(first at line 2, col 6)")
+    p = parse_job("m a=1 b=2 a=3")[0].params
+    assert [v.text for v in p["a"]] == ["1", "3"]
 
 
 def test_unknown_module_with_suggestion():

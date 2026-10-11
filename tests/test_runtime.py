@@ -173,7 +173,7 @@ def test_describe_is_json_serializable():
     assert d["actions"] == []
     assert d["params"][0] == {"name": "factor", "type": "float", "default": None,
                               "required": True, "choices": None, "help": "multiplier",
-                              "actions": None}
+                              "actions": None, "multiple": False}
 
 
 def test_registry():

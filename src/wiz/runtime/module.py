@@ -21,6 +21,7 @@ the single source of truth for documentation, editor completion and adapters.
 from __future__ import annotations
 
 import difflib
+import logging
 import numbers
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,6 +29,7 @@ from typing import Any, ClassVar, Iterable
 
 from ..dataset import WizError
 from ..expr import Expr, ExprError
+from ..select import Selector, SelectorError, parse_selectors
 from .errors import Origin, ParamError
 from .gather import Gather, StreamInfo
 
@@ -46,9 +48,12 @@ class Param:
           keys      comma-separated attribute names (or a list); a leading '-'
                     is allowed for descending sort keys; converts to list[str]
           expr      expression over attributes (see wiz.expr); converts to Expr
-          selector  trace selection string (format defined by the selecting modules)
+          selector  trace selectors (see wiz.select), ';'-separated; converts to
+                    list[Selector]
           path      file path; relative paths are resolved against the job's directory
-    actions  the module actions this parameter applies to (None = all)
+    actions   the module actions this parameter applies to (None = all)
+    multiple  may be given several times (key=a key=b); the value is then a list
+              of all occurrences (selectors from all occurrences are concatenated)
     """
     name: str
     type: str
@@ -57,6 +62,7 @@ class Param:
     choices: tuple | None = None
     help: str = ""
     actions: tuple[str, ...] | None = None
+    multiple: bool = False
 
     def __post_init__(self):
         if not self.name.isidentifier():
@@ -77,7 +83,23 @@ class Param:
                 "required": self.required,
                 "choices": list(self.choices) if self.choices is not None else None,
                 "help": self.help,
-                "actions": list(self.actions) if self.actions is not None else None}
+                "actions": list(self.actions) if self.actions is not None else None,
+                "multiple": self.multiple}
+
+    def convert_all(self, value, module: str = "?", base_dir=None):
+        """convert(), applied to each occurrence for multiple=True parameters."""
+        if not self.multiple:
+            return self.convert(value, module, base_dir)
+        occurrences = list(value) if isinstance(value, (list, tuple)) else [value]
+        out = []
+        for i, v in enumerate(occurrences):
+            try:
+                c = self.convert(v, module, base_dir)
+            except ParamError as e:
+                e.index = i
+                raise
+            out.extend(c) if isinstance(c, list) else out.append(c)
+        return out
 
     def convert(self, value, module: str = "?", base_dir=None):
         """Type-check and convert a user value (Python object or job-file string)."""
@@ -139,11 +161,25 @@ class Param:
             value = Path(str(value).strip()).expanduser()
             if base_dir is not None and not value.is_absolute():
                 value = Path(base_dir) / value
-        else:  # str, selector
+        elif t == "selector":
+            items = value if isinstance(value, (list, tuple)) else [value]
+            sels = []
+            for item in items:
+                if isinstance(item, Selector):
+                    sels.append(item)
+                elif isinstance(item, str):
+                    try:
+                        sels.extend(parse_selectors(item))
+                    except SelectorError as e:
+                        fail(e.msg, e.offset)
+                else:
+                    fail(f"expected a selector string, got {item!r}")
+            if not sels:
+                fail("selector is empty")
+            value = sels
+        else:  # str
             if not isinstance(value, str):
                 fail(f"expected a string, got {value!r}")
-            if t == "selector" and not value.strip():
-                fail("selector is empty")
 
         if self.choices is not None and value not in self.choices:
             fail(f"{value!r} is not one of {list(self.choices)}")
@@ -159,6 +195,9 @@ class Module:
                     plus finish() -> Iterable[Gather] if they buffer gathers
     Configured values are in self.values (name -> converted value), the chosen
     action in self.action. Modules built from a job file carry self.origin.
+    Flow.validate() sets self.flow and self.step (0-based position).
+    Modules that hold resources (open files, writers) release them in abort(),
+    which Flow.run() calls on every module when a run fails.
     """
     name: ClassVar[str] = ""
     help: ClassVar[str] = ""
@@ -168,6 +207,8 @@ class Module:
     requires_gathers: ClassVar[bool] = False
     is_source: ClassVar[bool] = False
     origin: Origin | None = None
+    flow = None
+    step: int | None = None
 
     def __init__(self, action: str | None = None, /, *, base_dir=None, **values):
         self.action: str | None = None
@@ -183,6 +224,17 @@ class Module:
     def label(self) -> str:
         """Module name plus action, as written in a job file."""
         return f"{self.name} {self.action}" if self.action else self.name
+
+    def job_line(self) -> str:
+        """The configured module written back in job syntax (defaults included)."""
+        parts = [self.label]
+        parts += [f"{k}={format_value(v)}" for k, v in self.values.items() if v is not None]
+        return " ".join(parts)
+
+    @property
+    def log(self) -> logging.Logger:
+        """Logger whose messages go to the flow's stderr output and log file."""
+        return logging.getLogger(f"wiz.flow.{self.name}")
 
     # -- description ----------------------------------------------------------
     @classmethod
@@ -233,14 +285,14 @@ class Module:
             if not p.applies_to(action):
                 out[p.name] = None
             elif p.name in values and values[p.name] is not None:
-                out[p.name] = p.convert(values[p.name], self.name, base_dir)
+                out[p.name] = p.convert_all(values[p.name], self.name, base_dir)
             elif p.required:
                 what = f"'{self.name} {action}'" if action else self.name
                 raise ParamError(self.name, p.name,
                                  f"missing required parameter {p.name!r}"
                                  + (f" for {what}" if action else ""))
             else:
-                out[p.name] = (p.convert(p.default, self.name, base_dir)
+                out[p.name] = (p.convert_all(p.default, self.name, base_dir)
                                if p.default is not None else None)
         self.action = action
         self.values = out
@@ -302,6 +354,35 @@ class Module:
         """Emit anything still buffered once the input is exhausted."""
         return ()
 
+    def abort(self) -> None:
+        """Release resources after a failed run (e.g. delete partial output)."""
+
+
+def format_value(v) -> str:
+    """A configured parameter value written back in job syntax."""
+    if isinstance(v, bool):
+        text = "true" if v else "false"
+    elif isinstance(v, (list, tuple)):
+        sep = "; " if v and isinstance(v[0], Selector) else ","
+        text = sep.join(map(str, v))
+    else:
+        text = repr(v) if isinstance(v, float) else str(v)
+    if _bare_ok(text):
+        return text
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _bare_ok(text: str) -> bool:
+    """True if text can be written unquoted: blanks only inside balanced parentheses."""
+    depth = 0
+    for c in text:
+        if c in '"#' or (c in " \t" and depth == 0):
+            return False
+        depth += (c == "(") - (c == ")")
+        if depth < 0:
+            return False
+    return bool(text) and depth == 0 and not text.endswith("\\")
+
 
 # ----------------------------------------------------------------------------
 # registry
@@ -331,7 +412,7 @@ def register_module(cls: type[Module]) -> type[Module]:
         if bad:
             raise WizError(f"{cls.name}: parameter {p.name!r} names undeclared action(s) {bad}")
         if p.default is not None:
-            p.convert(p.default, cls.name)  # catch bad defaults at import time
+            p.convert_all(p.default, cls.name)  # catch bad defaults at import time
     other = _REGISTRY.get(cls.name)
     if other is not None and other is not cls:
         raise WizError(f"module name {cls.name!r} already registered by "

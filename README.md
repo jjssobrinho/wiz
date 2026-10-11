@@ -4,7 +4,7 @@ Seismic processing framework built around the **wiz** trace format: SU/SEG-Y-lik
 traces with a columnar header store, so attributes can be added or removed
 without rewriting the data. Format details: [docs/SPEC.md](docs/SPEC.md).
 
-Status: format library, SU conversion, flow runtime and job files (no processing modules yet).
+Status: format library, SU conversion, flow runtime and job files and the `in`/`out` modules.
 
 ## Install
 
@@ -49,6 +49,16 @@ wiz run demo.job --dry-run   # validate; print each step and the stream after it
 wiz run demo.job             # run; progress on stderr, log in demo.log
 wiz modules                  # list modules;  wiz modules NAME  prints its descriptor (JSON)
 ```
+
+Modules so far:
+
+* `in file=X [select=...] [chunk=1000]` reads a wiz dataset or an SU file (directly,
+  no temporary dataset). `select` takes `list(key, v1, v2, ...)` and
+  `range(key, min, max[, step])`; several selectors are ANDed (separate with `;` or
+  repeat `select=`). A dataset with `sorted_by` yields gathers on its first key;
+  otherwise fixed-size chunks.
+* `out file=X [format=wiz|su] [drop=a,b] [overwrite=true]` writes the stream and
+  passes it on. Keeps `wiz_id` and `sorted_by`, and records the job in the history.
 
 Errors point at the file position, e.g.
 `demo.job:5:12: qcamp: unknown parameter 'form' (did you mean 'from'?)`.

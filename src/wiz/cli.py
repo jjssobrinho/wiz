@@ -10,7 +10,6 @@ from pathlib import Path
 import numpy as np
 
 from .dataset import Dataset, WizError
-from .expr import Expr
 from .runtime import JobError, get_module, list_modules
 from .su import su2wiz, wiz2su
 
@@ -33,37 +32,16 @@ def _info(args) -> None:
         print(f"    {name:<{w}}  {spec['type']}  {units:<3}  {rng}")
 
 
-def _format_value(v) -> str:
-    """A configured value written back in job syntax."""
-    if isinstance(v, bool):
-        return "true" if v else "false"
-    if isinstance(v, (list, tuple)):
-        return ",".join(map(str, v))
-    text = repr(v) if isinstance(v, float) else str(v)
-    if _bare_ok(text):
-        return text
-    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
-
-
-def _bare_ok(text: str) -> bool:
-    """True if text can be written unquoted: blanks only inside balanced parentheses."""
-    depth = 0
-    for c in text:
-        if c in '"#' or (c in " \t" and depth == 0):
-            return False
-        depth += (c == "(") - (c == ")")
-        if depth < 0:
-            return False
-    return bool(text) and depth == 0 and not text.endswith("\\")
-
-
 def _attr_list(attrs: dict, prev: dict | None) -> list[str]:
     items = []
     for name, spec in attrs.items():
+        if spec.get("hidden"):
+            continue
         mark = "+" if prev is not None and name not in prev else ""
         items.append(f"{mark}{name}({spec['type']})")
     if prev is not None:
-        items += [f"-{name}" for name in prev if name not in attrs]
+        items += [f"-{name}" for name, spec in prev.items()
+                  if name not in attrs and not spec.get("hidden")]
     return items
 
 
@@ -72,10 +50,8 @@ def _dry_run(path: str, flow) -> None:
     print(f"{path}: {len(flow.modules)} steps, valid")
     prev = None
     for i, (m, info) in enumerate(zip(flow.modules, infos), 1):
-        params = " ".join(f"{k}={_format_value(v)}" for k, v in m.values.items()
-                          if v is not None)
         line = f"  (line {m.origin.line})" if m.origin else ""
-        print(f"\n[{i}] {m.label} {params}".rstrip() + line)
+        print(f"\n[{i}] {m.job_line()}{line}")
         t0 = "per-trace" if info.t0 is None else f"{info.t0:g} ms"
         sort = ",".join(info.sort_keys) if info.sort_keys else "unknown"
         print(f"    nt {info.nt}  dt {info.dt:g} ms  t0 {t0}  sort {sort}  "
@@ -83,14 +59,14 @@ def _dry_run(path: str, flow) -> None:
         items = _attr_list(info.attributes, prev)
         body = textwrap.fill(" ".join(items), width=88, initial_indent="      ",
                              subsequent_indent="      ", break_on_hyphens=False)
-        print(f"    attributes ({len(info.attributes)}):")
+        visible = [n for n, spec in info.attributes.items() if not spec.get("hidden")]
+        print(f"    attributes ({len(visible)}):")
         print(body)
         prev = info.attributes
 
 
 def _run(args) -> None:
     from .job import load_job
-    from . import modules  # noqa: F401  (registers the built-in modules)
 
     flow = load_job(args.job)
     if args.dry_run:

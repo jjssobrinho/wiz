@@ -10,7 +10,8 @@ Grammar:
     VALUE     := "quoted"  (escapes: \\" and \\\\)
                | bare      (no spaces, except inside balanced parentheses)
     '#' starts a comment (outside quotes); a trailing '\\' continues the line.
-    ACTION is allowed only for modules that declare actions.
+    ACTION is allowed only for modules that declare actions. A key may be
+    repeated only if its parameter is declared multiple=True.
 
 parse_job() handles syntax only; build_flow() looks modules up and configures
 them; load_job() does both for a file. All errors are JobErrors pointing at
@@ -38,7 +39,7 @@ class Step:
     col: int
     action: str | None = None
     action_pos: tuple[int, int] | None = None
-    params: dict[str, RawValue] = field(default_factory=dict)
+    params: dict[str, list[RawValue]] = field(default_factory=dict)  # every occurrence
 
 
 # ----------------------------------------------------------------------------
@@ -181,13 +182,7 @@ def _statement(tokens: list, path: str) -> Step:
                 continue
             raise JobError(path, tok[2], tok[3], step.module,
                            f"unexpected word {tok[1]!r}; parameters are written key=value")
-        key, rv = tok[1], tok[2]
-        if key in step.params:
-            prev = step.params[key]
-            raise JobError(path, rv.key_line, rv.key_col, step.module,
-                           f"parameter {key!r} given twice (first at line {prev.key_line}, "
-                           f"col {prev.key_col})")
-        step.params[key] = rv
+        step.params.setdefault(tok[1], []).append(tok[2])
     return step
 
 
@@ -203,6 +198,7 @@ def build_flow(steps: list[Step], path: str = "<job>",
     base_dir directory that relative path parameters are resolved against
     """
     if modules is None:
+        from . import modules as _builtin  # noqa: F401  (registers the built-in modules)
         modules = {cls.name: cls for cls in list_modules()}
     flow = Flow()
     for st in steps:
@@ -212,10 +208,18 @@ def build_flow(steps: list[Step], path: str = "<job>",
             hint = f" (did you mean {close[0]!r}?)" if close else ""
             raise JobError(path, st.line, st.col, None, f"unknown module {st.module!r}{hint}")
         _check_action(cls, st, path)
-        origin = Origin(path, st.line, st.col, dict(st.params))
+        declared = {p.name: p for p in cls.params}
+        for key, occ in st.params.items():
+            if len(occ) > 1 and key in declared and not declared[key].multiple:
+                first, again = occ[0], occ[1]
+                raise JobError(path, again.key_line, again.key_col, st.module,
+                               f"parameter {key!r} given twice (first at line "
+                               f"{first.key_line}, col {first.key_col})")
+        origin = Origin(path, st.line, st.col, {k: list(v) for k, v in st.params.items()})
+        values = {k: (v[0].text if len(v) == 1 else [x.text for x in v])
+                  for k, v in st.params.items()}
         try:
-            m = cls(st.action, base_dir=base_dir,
-                    **{k: v.text for k, v in st.params.items()})
+            m = cls(st.action, base_dir=base_dir, **values)
         except ParamError as e:
             line, col = origin.locate(e)
             raise JobError(path, line, col, st.module, e.msg) from None

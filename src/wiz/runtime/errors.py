@@ -13,13 +13,14 @@ class ParamError(WizError):
     param    parameter name, or None if the problem is not about one parameter
     at_value True if the value is at fault (else the parameter name itself)
     offset   0-based position inside the value, when known (e.g. expressions)
+    index    which occurrence of a repeatable parameter is at fault
     """
 
     def __init__(self, module: str, param: str | None, msg: str, *,
-                 at_value: bool = False, offset: int | None = None):
+                 at_value: bool = False, offset: int | None = None, index: int = 0):
         super().__init__(f"{module}: {msg}")
         self.module, self.param, self.msg = module, param, msg
-        self.at_value, self.offset = at_value, offset
+        self.at_value, self.offset, self.index = at_value, offset, index
 
 
 class JobError(WizError):
@@ -48,12 +49,13 @@ class Origin:
     path: str
     line: int
     col: int
-    params: dict[str, RawValue] = field(default_factory=dict)
+    params: dict[str, list[RawValue]] = field(default_factory=dict)  # every occurrence
 
     def locate(self, exc: BaseException | None = None) -> tuple[int, int]:
         """Best (line, col) for an error: the parameter or value at fault, else the module."""
         if isinstance(exc, ParamError) and exc.param in self.params:
-            rv = self.params[exc.param]
+            occ = self.params[exc.param]
+            rv = occ[min(exc.index, len(occ) - 1)]
             if exc.at_value:
                 return rv.line, rv.col + int(rv.quoted) + (exc.offset or 0)
             return rv.key_line, rv.key_col
