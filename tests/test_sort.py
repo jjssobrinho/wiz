@@ -310,3 +310,26 @@ def test_out_after_barrier_sort(tmp_path):
     cap = Capture()
     run(In(file=b.path), cap)
     check_cdp_minus_offset(cap.gathers, src)
+
+
+def test_behavior_drives_fusion_and_reporting(tmp_path, capsys):
+    ds = make_shots(tmp_path / "a.wiz")
+    assert Sort(keys="cdp").behavior() == "barrier"
+    assert Sort(keys="cdp", scope="gather").behavior() == "1:1"
+    assert Sort.behavior_is_param_dependent()
+
+    class Streaming(Sort):          # a sort that claims to stream must not be fused
+        def behavior(self):
+            return "1:1"
+
+    flow = Flow([In(file=ds.path), Streaming(keys="cdp", scope="gather")])
+    flow.validate()
+    assert [s.name for s in flow.steps] == ["in", "sort"]
+    flow = Flow([In(file=ds.path), Sort(keys="cdp")])
+    flow.validate()
+    assert flow.steps[0].behavior() == "fused"
+
+    assert main(["modules"]) == 0
+    lines = {l.split()[0]: l for l in capsys.readouterr().out.splitlines()}
+    assert "barrier (param-dependent)" in lines["sort"]
+    assert "param-dependent" not in lines["in"] and "generating" in lines["in"]

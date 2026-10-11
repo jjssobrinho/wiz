@@ -6,7 +6,7 @@ without rewriting the data. A dataset can hold several named sample arrays
 (*vectors*, e.g. `TRACE`, `RAW`, `FILT`) sharing the same headers. Format details: [docs/SPEC.md](docs/SPEC.md);
 changes: [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
-Status: format 0.2 (named vectors), SU conversion, a streaming flow runtime driven by
+Status (wiz 0.3.0, writing format 0.2): named vectors, SU conversion, a streaming flow runtime driven by
 job files, and the modules `in`, `out`, `sort`, `attributes`, `traces`, `list` and `qcamp`.
 Datasets written by wiz 0.2.0 (format 0.1) open read-only; `wiz upgrade` migrates them.
 
@@ -207,7 +207,7 @@ RMS amplitude between two times per trace, stored as a new attribute. (trace beh
 
 ### `sort`
 
-Sort traces by keys; the first key defines the gathers. (trace behavior `barrier`)
+Sort traces by keys; the first key defines the gathers. (trace behavior `barrier` (param-dependent))
 
 | parameter | type | default | description |
 |-----------|------|---------|-------------|

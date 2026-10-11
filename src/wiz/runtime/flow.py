@@ -22,7 +22,7 @@ from ..dataset import WizError
 from .effects import apply_effects
 from .errors import JobError, ParamError
 from .gather import Gather, StreamInfo
-from .module import Module
+from .module import RUNTIME_BEHAVIORS, Module
 from .planner import plan
 
 log = logging.getLogger("wiz.flow")
@@ -83,6 +83,9 @@ class Flow:
         info: StreamInfo | None = None
         for m in self.steps:
             try:
+                if m.behavior() not in RUNTIME_BEHAVIORS:
+                    raise WizError(f"behavior() returned {m.behavior()!r}, expected one of "
+                                   f"{', '.join(RUNTIME_BEHAVIORS)}")
                 m.check_input(info)
                 out = m.validate(info)
                 if not isinstance(out, StreamInfo):

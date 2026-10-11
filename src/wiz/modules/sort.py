@@ -141,7 +141,7 @@ class FusedInSort(Fused):
 def fuse_sort_into_in(steps: list[Module]) -> list[Module]:
     out: list[Module] = []
     for m in steps:
-        if isinstance(m, Sort) and m.values["scope"] == "all" and out and isinstance(out[-1], In):
+        if isinstance(m, Sort) and m.behavior() == "barrier" and out and isinstance(out[-1], In):
             out[-1] = FusedInSort(out[-1], m)
         else:
             out.append(m)

@@ -134,7 +134,8 @@ def module_reference(classes) -> str:
     out.append("")
     for cls in classes:
         d = cls.describe()
-        facts = ["source" if d["is_source"] else f"trace behavior `{d['trace_behavior']}`"]
+        dep = " (param-dependent)" if d["behavior_param_dependent"] else ""
+        facts = ["source" if d["is_source"] else f"trace behavior `{d['trace_behavior']}`{dep}"]
         if d["actions"]:
             facts.append("actions " + ", ".join(f"`{a}`" for a in d["actions"]))
         if d["requires_gathers"]:
@@ -172,7 +173,8 @@ def _modules(args) -> None:
     if not classes:
         print("no modules registered")
         return
-    rows = [(c.name, c.trace_behavior, "|".join(c.actions), c.describe()["help"])
+    rows = [(c.name, c.trace_behavior + (" (param-dependent)" if c.behavior_is_param_dependent()
+                                         else ""), "|".join(c.actions), c.describe()["help"])
             for c in classes]
     w = [max(len(r[i]) for r in rows) for i in range(3)]
     for r in rows:

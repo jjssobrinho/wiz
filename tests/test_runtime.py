@@ -289,3 +289,35 @@ def test_summary_written_on_failure(capsys):
     with pytest.raises(WizError):
         Flow([Synth(), Boom(factor=1)]).run()
     assert "flow FAILED" in capsys.readouterr().err
+
+
+# ----------------------------------------------------------------------------
+# behavior()
+# ----------------------------------------------------------------------------
+class Moody(Scale):
+    """Behavior chosen by a parameter."""
+    params = Scale.params + (Param("mode", "str", default="1:1"),)
+
+    def behavior(self):
+        return self.values["mode"]
+
+
+def test_behavior_defaults_to_class_attribute():
+    assert Scale(factor=1).behavior() == "1:1"
+    assert Synth().behavior() == "generating"
+    assert not Scale.behavior_is_param_dependent()
+    assert Moody.behavior_is_param_dependent()
+    assert Scale.describe()["behavior_param_dependent"] is False
+    assert Moody.describe()["behavior_param_dependent"] is True
+    assert Moody.describe()["trace_behavior"] == "1:1"          # the class default
+
+
+def test_param_dependent_behavior_in_summary(capsys):
+    stats = Flow([Synth(ngathers=2), Moody(factor=1, mode="reducing")]).run(progress_interval=1e9)
+    assert [s.behavior for s in stats] == ["generating", "reducing"]
+    assert "2 test_scale  reducing" in capsys.readouterr().err
+
+
+def test_unknown_behavior_fails_validation():
+    with pytest.raises(WizError, match=r"step 2 \(test_scale\): behavior\(\) returned 'odd'"):
+        Flow([Synth(), Moody(factor=1, mode="odd")]).validate()

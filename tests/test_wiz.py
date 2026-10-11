@@ -268,3 +268,13 @@ def test_real_file_roundtrip(tmp_path):
     wiz.su2wiz(src, tmp_path / "real.wiz")
     wiz.wiz2su(tmp_path / "real.wiz", tmp_path / "real.su", endian=endian)
     assert src.read_bytes() == (tmp_path / "real.su").read_bytes()
+
+
+def test_package_version_is_consistent():
+    """pyproject.toml, wiz.__version__ and CHANGELOG.md agree; the format is separate."""
+    import re
+    root = Path(__file__).resolve().parent.parent
+    pyproject = re.search(r'^version = "([^"]+)"', (root / "pyproject.toml").read_text(), re.M)[1]
+    assert wiz.__version__ == pyproject
+    assert f"\n## {pyproject}\n" in (root / "docs" / "CHANGELOG.md").read_text()
+    assert wiz.WIZ_VERSION == "0.2"          # format version: changes only with the layout

@@ -3,7 +3,7 @@ from .dataset import (DEFAULT_VECTOR, DTYPES, WIZ_VERSION, Dataset, DatasetWrite
                       upgrade)
 from .su import su2wiz, wiz2su
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 
 def open(path, mode: str = "r") -> Dataset:  # noqa: A001

@@ -1,5 +1,22 @@
 # wiz format specification, v0.2
 
+## Versioning
+
+`wiz_version` in `meta.json` is the version of this **format**, not of the wiz
+package. The two are numbered independently:
+
+* The format version changes only when the on-disk layout or the `meta.json`
+  schema changes (files, their encoding, keys and their meaning). New modules,
+  commands, history `op` values or other software changes do not change it.
+* The package version (`pyproject.toml`, `wiz.__version__`, docs/CHANGELOG.md)
+  changes with every release; each release notes which format versions it writes
+  and reads.
+
+| package | writes format | reads formats |
+|---------|---------------|---------------|
+| 0.1.0, 0.2.0 | 0.1 | 0.x |
+| 0.3.0 | 0.2 | 0.1 (read-only), 0.2 |
+
 ## Dataset layout
 
 A wiz dataset is a directory, conventionally named `*.wiz`:

@@ -36,6 +36,7 @@ from .gather import Gather, StreamInfo
 PARAM_TYPES = ("int", "float", "str", "bool", "keys", "expr", "selector", "path",
                "vector", "vectors")
 TRACE_BEHAVIORS = ("1:1", "reducing", "generating", "barrier")
+RUNTIME_BEHAVIORS = TRACE_BEHAVIORS + ("fused",)   # "fused": a planner-made step
 RESERVED_PARAMS = frozenset({"base_dir", "drop"})
 _TRUE = {"true", "yes", "on", "1"}
 _FALSE = {"false", "no", "off", "0"}
@@ -257,8 +258,16 @@ class Module:
         return " ".join(parts)
 
     def behavior(self) -> str:
-        """Trace behavior of this configured module (may depend on its parameters)."""
+        """Trace behavior of this configured module (may depend on its parameters).
+
+        The class attribute trace_behavior is the default; modules whose behavior
+        depends on parameters override this method (see behavior_is_param_dependent).
+        """
         return self.trace_behavior
+
+    @classmethod
+    def behavior_is_param_dependent(cls) -> bool:
+        return cls.behavior is not Module.behavior
 
     @classmethod
     def all_params(cls) -> tuple[Param, ...]:
@@ -277,6 +286,7 @@ class Module:
                 "actions": list(cls.actions),
                 "params": [p.describe() for p in cls.all_params()],
                 "trace_behavior": cls.trace_behavior,
+                "behavior_param_dependent": cls.behavior_is_param_dependent(),
                 "requires_gathers": cls.requires_gathers,
                 "is_source": cls.is_source}
 

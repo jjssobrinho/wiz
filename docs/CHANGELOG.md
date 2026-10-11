@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+Package versions (this file) and the on-disk format version (`wiz_version` in
+`meta.json`) are numbered independently; see *Versioning* in [SPEC.md](SPEC.md).
+
+## 0.3.0
+
+Named trace vectors, on disk and in flows. Writes **format 0.2**; reads 0.1 and 0.2.
 
 ### Format 0.2: named vectors
 - A dataset holds one or more vectors: named sample arrays sharing `ntr`, `nt`,
@@ -55,11 +60,15 @@
   `scope=gather`, `barrier` otherwise, `fused` when fused with `in`); shown in
   `--dry-run` and in a new `behavior` column of the run summary.
 - `wiz modules --markdown` documents common parameters once.
+- `Module.behavior_is_param_dependent()` and the descriptor field
+  `behavior_param_dependent`; `wiz modules` shows e.g. `barrier (param-dependent)`.
+  The planner and the run summary use the configured `behavior()`, and validation
+  rejects unknown values.
 
 ## 0.2.0
 
 Processing flows on top of the 0.1 format library. The on-disk format is unchanged
-(`wiz_version` stays `"0.1"`; format 0.2 came later, see above); [SPEC.md](SPEC.md) now also documents history
+(`wiz_version` stays `"0.1"`; format 0.2 came with 0.3.0); [SPEC.md](SPEC.md) now also documents history
 entries, attribute renames and how jobs maintain `sorted_by` and `wiz_id`.
 
 ### Flow runtime (`wiz.runtime`)
