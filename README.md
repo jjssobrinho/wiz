@@ -4,7 +4,7 @@ Seismic processing framework built around the **wiz** trace format: SU/SEG-Y-lik
 traces with a columnar header store, so attributes can be added or removed
 without rewriting the data. Format details: [docs/SPEC.md](docs/SPEC.md).
 
-Status: format library, SU conversion, flow runtime and job files and the `in`/`out`/`sort`/`attributes` modules.
+Status: format library, SU conversion, flow runtime and job files and the `in`, `out`, `sort`, `attributes`, `list` and `qcamp` modules.
 
 ## Install
 
@@ -70,13 +70,21 @@ Modules so far:
   text file (key value, `#` comments), interpolated linearly at each trace's `key`,
   constant beyond the ends.
 
-The same actions work in place on a dataset (headers only; traces are not rewritten):
+* `list keys=a,b [every=N] [gathers=true] [file=F]` prints aligned columns per trace,
+  or per gather (key, trace count, min/max of each key).
+* `qcamp from=E to=E out=NAME [summary=F.csv]` stores the RMS amplitude between two
+  times (ms; numbers, attributes or expressions, evaluated per trace) as an f32
+  attribute. Empty or inverted windows give NaN and a warning; `summary` writes one
+  CSV row per gather (key, ntr, mean/median RMS, NaN count).
+
+The same attribute actions work in place on a dataset (headers only; traces are not rewritten):
 
 ```bash
 wiz attr add marm.wiz name=wb_twt units=ms expr="1000*sqrt((2*450)**2 + offset**2)/1500"
 wiz attr add marm.wiz name=wb_pick units=ms file=wb.txt key=offset
 wiz attr rename marm.wiz from=wb_pick to=wb_file
 wiz attr delete marm.wiz names=wb_file
+wiz list marm.wiz keys=fldr,offset,wb_twt select="list(fldr, 1, 2)"   # headers only, fast
 ```
 
 Errors point at the file position, e.g.

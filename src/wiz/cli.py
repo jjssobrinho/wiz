@@ -1,4 +1,4 @@
-"""Command line entry point:  wiz info | su2wiz | wiz2su | run | attr | modules"""
+"""Command line entry point:  wiz info | su2wiz | wiz2su | run | attr | list | modules"""
 from __future__ import annotations
 
 import argparse
@@ -104,20 +104,35 @@ def _modules(args) -> None:
         print(f"{r[0]:<{w[0]}}  {r[1]:<{w[1]}}  {r[2]:<{w[2]}}  {r[3]}".rstrip())
 
 
-def _attr(args) -> None:
-    from .modules.attributes import Attributes
-
-    values = {}
-    for item in args.params:
+def _key_values(params, repeatable=()) -> dict:
+    """Parse key=value command-line arguments (values arrive already unquoted)."""
+    values: dict = {}
+    for item in params:
         key, sep, value = item.partition("=")
         if not sep or not key:
             raise WizError(f"expected key=value, got {item!r}")
-        if key in values:
+        if key in repeatable:
+            values.setdefault(key, []).append(value)
+        elif key in values:
             raise WizError(f"parameter {key!r} given twice")
-        values[key] = value
+        else:
+            values[key] = value
+    return values
+
+
+def _attr(args) -> None:
+    from .modules.attributes import Attributes
+
+    values = _key_values(args.params)
     module = Attributes(args.action, **values)
     module.apply_in_place(Dataset.open(args.dataset, "r+"))
     print(f"{args.dataset}: {module.job_line()}")
+
+
+def _list(args) -> None:
+    from .modules.listing import list_dataset
+
+    list_dataset(args.dataset, **_key_values(args.params, repeatable=("select",)))
 
 
 def _print_job_error(e: JobError) -> None:
@@ -171,6 +186,14 @@ def main(argv=None) -> int:
     s.add_argument("dataset")
     s.add_argument("params", nargs="*", metavar="key=value")
     s.set_defaults(func=_attr)
+
+    s = sub.add_parser("list", help="print header values (reads no traces)",
+                       description="Print attribute values of a wiz dataset or SU file. "
+                                   "Parameters are those of the list module plus "
+                                   "select= (see: wiz modules list).")
+    s.add_argument("dataset")
+    s.add_argument("params", nargs="*", metavar="key=value")
+    s.set_defaults(func=_list)
 
     s = sub.add_parser("modules", help="list modules, or describe one")
     s.add_argument("name", nargs="?")

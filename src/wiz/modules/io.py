@@ -63,6 +63,18 @@ class _SuSource:
         return data, hdr
 
 
+def open_source(path: Path):
+    """A reader for a wiz dataset (directory) or an SU file: columns() and read()."""
+    return _WizSource(path) if path.is_dir() else _SuSource(path)
+
+
+def source_info(src) -> StreamInfo:
+    """The stream a source produces when read in full."""
+    sort = list(src.sort_keys) if src.sort_keys else None
+    return StreamInfo(nt=src.nt, dt=src.dt, t0=src.t0, attributes=dict(src.attributes),
+                      sort_keys=sort, grouped=bool(sort))
+
+
 @register_module
 class In(Module):
     """Read traces from a wiz dataset or an SU file."""
@@ -88,14 +100,11 @@ class In(Module):
             raise ParamError(self.name, "file", f"parameter 'file': {path} does not exist",
                              at_value=True)
         try:
-            self.src = _WizSource(path) if path.is_dir() else _SuSource(path)
+            self.src = open_source(path)
         except WizError as e:
             raise ParamError(self.name, "file", f"parameter 'file': {e}",
                              at_value=True) from None
-        out = StreamInfo(nt=self.src.nt, dt=self.src.dt, t0=self.src.t0,
-                         attributes=self.src.attributes,
-                         sort_keys=list(self.src.sort_keys) if self.src.sort_keys else None,
-                         grouped=bool(self.src.sort_keys))
+        out = source_info(self.src)
         for s in self.values["select"] or ():
             self.require_attributes(out, [s.key], param="select")
         return out
