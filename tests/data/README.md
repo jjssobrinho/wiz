@@ -3,7 +3,7 @@
 ## v01.wiz
 
 A tiny dataset in **wiz format 0.1** (single `traces.f32`), written by wiz 0.2.0
-(commit `2077909`, tag `v0.2.0`) before the format moved to 0.2. It is used to test
+(commit `2077909`, tag `v0.2.0-orig`) before the format moved to 0.2. It is used to test
 that newer readers still open 0.1 datasets and that `wiz upgrade` migrates them.
 
 **Never regenerate it with newer code** — that would silently turn it into a newer
