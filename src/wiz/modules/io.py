@@ -19,6 +19,13 @@ WIZ_ID = {"type": "i64", "hidden": True}
 # ----------------------------------------------------------------------------
 # input
 # ----------------------------------------------------------------------------
+def dataset_stream_info(ds: Dataset) -> StreamInfo:
+    """The stream `in` would produce from a whole wiz dataset."""
+    sort = list(ds.sorted_by) if ds.sorted_by else None
+    return StreamInfo(nt=ds.nt, dt=ds.dt, t0=ds.t0, attributes=ds.attributes(hidden=True),
+                      sort_keys=sort, grouped=bool(sort))
+
+
 class _WizSource:
     def __init__(self, path: Path):
         self.ds = Dataset.open(path)

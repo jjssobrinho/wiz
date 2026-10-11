@@ -4,7 +4,7 @@ Seismic processing framework built around the **wiz** trace format: SU/SEG-Y-lik
 traces with a columnar header store, so attributes can be added or removed
 without rewriting the data. Format details: [docs/SPEC.md](docs/SPEC.md).
 
-Status: format library, SU conversion, flow runtime and job files and the `in`/`out`/`sort` modules.
+Status: format library, SU conversion, flow runtime and job files and the `in`/`out`/`sort`/`attributes` modules.
 
 ## Install
 
@@ -64,6 +64,20 @@ Modules so far:
   the first key defines gathers). `scope=gather` reorders inside each gather, streaming.
   A full sort right after `in` is fused into it by the flow planner (traces are read
   in sorted order, nothing buffered); anywhere else it spills to a temporary dataset.
+
+* `attributes add name=N [type=f32] [units=U] (expr=E | value=X | file=F key=K) [overwrite=true]`,
+  `attributes delete names=a,b`, `attributes rename from=a to=b`. `file=` is a two-column
+  text file (key value, `#` comments), interpolated linearly at each trace's `key`,
+  constant beyond the ends.
+
+The same actions work in place on a dataset (headers only; traces are not rewritten):
+
+```bash
+wiz attr add marm.wiz name=wb_twt units=ms expr="1000*sqrt((2*450)**2 + offset**2)/1500"
+wiz attr add marm.wiz name=wb_pick units=ms file=wb.txt key=offset
+wiz attr rename marm.wiz from=wb_pick to=wb_file
+wiz attr delete marm.wiz names=wb_file
+```
 
 Errors point at the file position, e.g.
 `demo.job:5:12: qcamp: unknown parameter 'form' (did you mean 'from'?)`.

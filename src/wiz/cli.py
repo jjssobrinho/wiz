@@ -1,4 +1,4 @@
-"""Command line entry point:  wiz info | su2wiz | wiz2su | run | modules"""
+"""Command line entry point:  wiz info | su2wiz | wiz2su | run | attr | modules"""
 from __future__ import annotations
 
 import argparse
@@ -104,6 +104,22 @@ def _modules(args) -> None:
         print(f"{r[0]:<{w[0]}}  {r[1]:<{w[1]}}  {r[2]:<{w[2]}}  {r[3]}".rstrip())
 
 
+def _attr(args) -> None:
+    from .modules.attributes import Attributes
+
+    values = {}
+    for item in args.params:
+        key, sep, value = item.partition("=")
+        if not sep or not key:
+            raise WizError(f"expected key=value, got {item!r}")
+        if key in values:
+            raise WizError(f"parameter {key!r} given twice")
+        values[key] = value
+    module = Attributes(args.action, **values)
+    module.apply_in_place(Dataset.open(args.dataset, "r+"))
+    print(f"{args.dataset}: {module.job_line()}")
+
+
 def _print_job_error(e: JobError) -> None:
     print(str(e), file=sys.stderr)
     try:
@@ -146,6 +162,15 @@ def main(argv=None) -> int:
     s.add_argument("--dry-run", action="store_true",
                    help="validate only; print each step and the stream after it")
     s.set_defaults(func=_run)
+
+    s = sub.add_parser("attr", help="add, delete or rename attributes in place",
+                       description="Edit a dataset's attributes without rewriting traces. "
+                                   "Parameters are those of the attributes module "
+                                   "(see: wiz modules attributes).")
+    s.add_argument("action", choices=("add", "delete", "rename"))
+    s.add_argument("dataset")
+    s.add_argument("params", nargs="*", metavar="key=value")
+    s.set_defaults(func=_attr)
 
     s = sub.add_parser("modules", help="list modules, or describe one")
     s.add_argument("name", nargs="?")

@@ -214,32 +214,101 @@ class Dataset:
                       units: str | None = None, created_by: str | None = None,
                       overwrite: bool = False) -> None:
         """Create (or with overwrite=True, replace) one attribute column."""
-        self._require_writable()
-        _check_name(name)
-        if name in PROTECTED:
-            raise WizError(f"{name!r} is managed by wiz and cannot be written directly")
-        if self.has(name) and not overwrite:
-            raise WizError(f"attribute {name!r} already exists (use overwrite=True)")
+        self._check_new_attribute(name, overwrite)
         arr = np.asarray(values)
         if arr.ndim == 0:
             arr = np.full(self.ntr, arr)
         if arr.shape != (self.ntr,):
             raise WizError(f"{name}: expected {self.ntr} values, got shape {arr.shape}")
-        type_ = type or _infer_type(arr)
-        col = cast_column(name, arr, type_)
+        self.add_attribute_chunks(name, [arr], type or _infer_type(arr), units=units,
+                                  created_by=created_by, overwrite=overwrite)
 
+    def add_attribute_chunks(self, name: str, chunks: Iterable, type: str,
+                             units: str | None = None, created_by: str | None = None,
+                             overwrite: bool = False) -> None:
+        """Create or replace an attribute from consecutive chunks of values.
+
+        The chunks must cover all ntr traces in order; only one chunk is in
+        memory at a time. The column is written to a temporary file and
+        renamed into place before meta.json is updated, so readers see either
+        the old state or the new one.
+        """
+        self._check_new_attribute(name, overwrite)
+        _check_type(type)
+        new_path = _column_path(self.path, name, type)
+        tmp = _tmp_sibling(new_path)
+        n = 0
+        try:
+            with open(tmp, "wb") as f:
+                for chunk in chunks:
+                    col = cast_column(name, np.asarray(chunk).reshape(-1), type)
+                    n += len(col)
+                    if n > self.ntr:
+                        break
+                    f.write(col.tobytes())
+                f.flush()
+                os.fsync(f.fileno())
+            if n != self.ntr:
+                raise WizError(f"{name}: chunks provided {n} values for {self.ntr} traces")
+            os.replace(tmp, new_path)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
         old = self.meta["attributes"].get(name)
-        new_path = _column_path(self.path, name, type_)
-        _atomic_write_bytes(new_path, col.tobytes())
-        spec = {"type": type_}
+        spec = {"type": type}
         if units:
             spec["units"] = units
         if created_by:
             spec["created_by"] = created_by
         self.meta["attributes"][name] = spec
         self._save_meta()
-        if old is not None and old["type"] != type_:
+        if old is not None and old["type"] != type:
             _column_path(self.path, name, old["type"]).unlink(missing_ok=True)
+
+    def _check_new_attribute(self, name: str, overwrite: bool) -> None:
+        self._require_writable()
+        _check_name(name)
+        if name in PROTECTED:
+            raise WizError(f"{name!r} is managed by wiz and cannot be written directly")
+        if self.has(name) and not overwrite:
+            raise WizError(f"attribute {name!r} already exists (use overwrite=True)")
+
+    def rename_attribute(self, old: str, new: str) -> None:
+        """Rename an attribute without touching its values; sorted_by follows.
+
+        The column is hard-linked under the new name, meta.json is replaced,
+        then the old name is unlinked: at every moment meta.json refers to an
+        existing file. (Where hard links are unavailable the file is renamed
+        first, as a fallback.)
+        """
+        self._require_writable()
+        _check_name(new)
+        for n in (old, new):
+            if n in PROTECTED:
+                raise WizError(f"{n!r} is managed by wiz and cannot be renamed")
+        spec = self.meta["attributes"].get(old)
+        if spec is None:
+            raise WizError(f"{self.path}: no attribute {old!r}")
+        if self.has(new):
+            raise WizError(f"attribute {new!r} already exists")
+        src = _column_path(self.path, old, spec["type"])
+        dst = _column_path(self.path, new, spec["type"])
+        dst.unlink(missing_ok=True)  # orphan left by an interrupted operation
+        try:
+            os.link(src, dst)
+            linked = True
+        except OSError:
+            os.replace(src, dst)
+            linked = False
+        self.meta["attributes"] = {(new if k == old else k): v
+                                   for k, v in self.meta["attributes"].items()}
+        if self.meta.get("sorted_by"):
+            self.meta["sorted_by"] = [("-" if k.startswith("-") else "") + new
+                                      if k.lstrip("-") == old else k
+                                      for k in self.meta["sorted_by"]]
+        self._save_meta()
+        if linked:
+            src.unlink()
 
     def delete_attribute(self, name: str) -> None:
         self._require_writable()
