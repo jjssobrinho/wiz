@@ -46,13 +46,33 @@ from ..select import Selector, SelectorError, parse_selectors
 from .errors import Origin, ParamError
 from .gather import Gather, StreamInfo
 
-PARAM_TYPES = ("int", "float", "str", "bool", "keys", "expr", "selector", "path",
-               "vector", "vectors")
+PARAM_TYPES = ("int", "float", "str", "bool", "ints", "floats", "strs", "keys", "expr",
+               "selector", "path", "vector", "vectors")
+_LIST_TYPES = {"ints": ("int", "integers"), "floats": ("float", "numbers"),
+               "strs": ("str", "strings")}
 TRACE_BEHAVIORS = ("1:1", "reducing", "generating", "barrier")
 RUNTIME_BEHAVIORS = TRACE_BEHAVIORS + ("fused",)   # "fused": a planner-made step
 RESERVED_PARAMS = frozenset({"base_dir", "drop"})
 _TRUE = {"true", "yes", "on", "1"}
+NONE_WORD = "none"          # job-file spelling of "no value" for allow_none parameters
 _FALSE = {"false", "no", "off", "0"}
+
+
+class VectorRef(str):
+    """An item of a vectors parameter declared suffix=True: 'NAME' or 'NAME:suffix'.
+
+    It is the text as written (so it prints and writes back unchanged), with
+    .name (the vector, checked against the stream) and .suffix (str or None).
+    """
+
+    @property
+    def name(self) -> str:
+        return self.partition(":")[0]
+
+    @property
+    def suffix(self) -> str | None:
+        name, sep, suffix = self.partition(":")
+        return suffix if sep else None
 
 
 @dataclass(frozen=True)
@@ -60,6 +80,9 @@ class Param:
     """A module parameter.
 
     type  int | float | str | bool
+          ints | floats | strs
+                    comma-separated values (or a list), e.g. gain_clip=0.5,2;
+                    convert to list[int] / list[float] / list[str]
           keys      comma-separated attribute names (or a list); a leading '-'
                     is allowed for descending sort keys; converts to list[str]
           expr      expression over attributes (see wiz.expr); converts to Expr
@@ -67,7 +90,10 @@ class Param:
                     list[Selector]
           path      file path; relative paths are resolved against the job's directory
           vector    name of a vector that must exist in the incoming stream
-          vectors   comma-separated vector names (or a list), each must exist
+          vectors   comma-separated vector names (or a list), each must exist;
+                    with suffix=True an item may be NAME:suffix (e.g. MODEL:hilbert):
+                    NAME is checked against the stream and the item converts to a
+                    VectorRef keeping the suffix
     actions   the module actions this parameter applies to (None = all)
     multiple  may be given several times (key=a key=b); the value is then a list
               of all occurrences (selectors from all occurrences are concatenated)
@@ -75,6 +101,9 @@ class Param:
               one row per line in a job file; the value is a list (one entry per
               row). required means required in every row; a row without an
               optional column gets the default
+    allow_none  the value may be "no value": `none` in a job file, None from
+              Python; converts to None (overriding a default)
+    suffix    vectors only: items may carry a ':suffix'
     common    accepted by every module (declared once in COMMON_PARAMS)
     """
     name: str
@@ -86,6 +115,8 @@ class Param:
     actions: tuple[str, ...] | None = None
     multiple: bool = False
     table: str | None = None
+    allow_none: bool = False
+    suffix: bool = False
     common: bool = False
 
     def __post_init__(self):
@@ -98,6 +129,8 @@ class Param:
             object.__setattr__(self, "choices", tuple(self.choices))
         if self.actions is not None:
             object.__setattr__(self, "actions", tuple(self.actions))
+        if self.suffix and self.type != "vectors":
+            raise WizError(f"parameter {self.name!r}: suffix=True needs type 'vectors'")
         if self.table is not None:
             if not self.table.isidentifier():
                 raise WizError(f"parameter {self.name!r}: invalid table name {self.table!r}")
@@ -114,7 +147,8 @@ class Param:
                 "choices": list(self.choices) if self.choices is not None else None,
                 "help": self.help,
                 "actions": list(self.actions) if self.actions is not None else None,
-                "multiple": self.multiple, "table": self.table, "common": self.common}
+                "multiple": self.multiple, "table": self.table,
+                "allow_none": self.allow_none, "suffix": self.suffix, "common": self.common}
 
     def convert_all(self, value, module: str = "?", base_dir=None):
         """convert(), applied to each occurrence (multiple=True) or row (table=).
@@ -152,8 +186,32 @@ class Param:
             raise ParamError(module, self.name, f"parameter {self.name!r}: {why}",
                              at_value=True, offset=offset)
 
+        if self.allow_none and (value is None or (
+                isinstance(value, str) and value.strip().lower() == NONE_WORD)):
+            return None
         t = self.type
-        if t == "int":
+        if t in _LIST_TYPES:
+            item_type, what = _LIST_TYPES[t]
+            if isinstance(value, str):
+                items = [v.strip() for v in value.split(",")]
+            elif isinstance(value, (list, tuple)):
+                items = list(value)
+            else:
+                items = [value]
+            if not items or items == [""]:
+                fail(f"expected comma-separated {what}, got {value!r}")
+            out, pos = [], 0
+            for item in items:
+                if isinstance(item, str) and not item.strip():
+                    fail(f"empty item in {value!r}", pos if isinstance(value, str) else None)
+                try:
+                    out.append(Param(self.name, item_type).convert(item, module))
+                except ParamError as e:
+                    msg = e.msg.split(": ", 1)[1].replace("expected", "expected each item to be", 1)
+                    fail(msg, pos if isinstance(value, str) else None)
+                pos += len(str(item)) + 1
+            value = out
+        elif t == "int":
             if isinstance(value, str):
                 try:
                     value = int(value.strip())
@@ -219,11 +277,18 @@ class Param:
                 fail(f"expected {'a vector name' if t == 'vector' else 'vector names'}, "
                      f"got {value!r}")
             for v in names:
-                if not is_vector_name(v):
-                    fail(f"{v!r} is not a vector name (upper case: [A-Z][A-Z0-9_]*)")
+                name, sep, suffix = v.partition(":")
+                if sep and not self.suffix:
+                    fail(f"{v!r}: this parameter takes plain vector names (no ':suffix')")
+                if not is_vector_name(name):
+                    fail(f"{name!r} is not a vector name (upper case: [A-Z][A-Z0-9_]*)")
+                if sep and (not suffix or any(c in suffix for c in " \t,")):
+                    fail(f"{v!r}: empty or invalid suffix after ':'")
             dups = sorted({v for v in names if names.count(v) > 1})
             if dups:
                 fail(f"vector(s) listed more than once: {', '.join(dups)}")
+            if self.suffix:
+                names = [VectorRef(v) for v in names]
             value = names[0] if t == "vector" else names
         elif t == "selector":
             items = value if isinstance(value, (list, tuple)) else [value]
@@ -302,6 +367,8 @@ class Module:
         for k, v in self.values.items():
             p = declared.get(k)
             if v is None:
+                if p is not None and p.allow_none and p.default is not None:
+                    parts.append(f"{k}={NONE_WORD}")     # explicitly no value
                 continue
             if p is not None and p.table is not None:
                 rows = tables.setdefault(p.table, [[] for _ in v])
@@ -348,7 +415,8 @@ class Module:
                 "trace_behavior": cls.trace_behavior,
                 "behavior_param_dependent": cls.behavior_is_param_dependent(),
                 "requires_gathers": cls.requires_gathers,
-                "is_source": cls.is_source}
+                "is_source": cls.is_source,
+                "source": module_source(cls)}
 
     @classmethod
     def _help_text(cls) -> str:
@@ -389,7 +457,7 @@ class Module:
         for p in params:
             if not p.applies_to(action):
                 out[p.name] = None
-            elif p.name in values and values[p.name] is not None:
+            elif p.name in values and (values[p.name] is not None or p.allow_none):
                 out[p.name] = p.convert_all(values[p.name], self.name, base_dir)
             elif p.required:
                 what = f"'{self.name} {action}'" if action else self.name
@@ -460,7 +528,7 @@ class Module:
             elif p.type == "vector":
                 self.require_vectors(info, [e], param=p.name)
             elif p.type == "vectors":
-                self.require_vectors(info, e, param=p.name)
+                self.require_vectors(info, [v.partition(":")[0] for v in e], param=p.name)
 
     def require_vectors(self, info: StreamInfo, names: Iterable[str],
                         param: str | None = None) -> None:
@@ -547,6 +615,18 @@ def _bare_ok(text: str) -> bool:
 # registry
 # ----------------------------------------------------------------------------
 _REGISTRY: dict[str, type[Module]] = {}
+BUILTIN = "builtin"
+_loading_source: list[str] = []     # package of the plugin being loaded (see plugins.py)
+
+
+def module_source(cls: type[Module]) -> str:
+    """Package a module comes from: 'builtin' for wiz's own, else the plugin's
+    distribution (or top-level package) name."""
+    src = cls.__dict__.get("_source")
+    if src:
+        return src
+    top = cls.__module__.split(".")[0]
+    return BUILTIN if top == "wiz" else top
 
 
 def register_module(cls: type[Module]) -> type[Module]:
@@ -579,6 +659,8 @@ def register_module(cls: type[Module]) -> type[Module]:
     if other is not None and other is not cls:
         raise WizError(f"module name {cls.name!r} already registered by "
                        f"{other.__module__}.{other.__qualname__}")
+    if _loading_source:
+        cls._source = _loading_source[-1]
     _REGISTRY[cls.name] = cls
     return cls
 

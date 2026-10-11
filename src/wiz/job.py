@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Mapping
 
 from .dataset import WizError
-from .runtime import Flow, Module, list_modules
+from .runtime import Flow, Module, list_modules, load_modules
 from .runtime.errors import JobError, Origin, ParamError, RawValue
 
 _BLANK = " \t"
@@ -300,7 +300,7 @@ def build_flow(steps: list[Step], path: str = "<job>",
     base_dir directory that relative path parameters are resolved against
     """
     if modules is None:
-        from . import modules as _builtin  # noqa: F401  (registers the built-in modules)
+        load_modules()          # built-in modules and plugins
         modules = {cls.name: cls for cls in list_modules()}
     flow = Flow()
     for st in steps:

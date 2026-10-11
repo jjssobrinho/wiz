@@ -174,7 +174,7 @@ def test_describe_is_json_serializable():
     assert d["params"][0] == {"name": "factor", "type": "float", "default": None,
                               "required": True, "choices": None, "help": "multiplier",
                               "actions": None, "multiple": False, "table": None,
-                              "common": False}
+                              "allow_none": False, "suffix": False, "common": False}
     assert d["params"][-1]["name"] == "drop" and d["params"][-1]["common"] is True
     assert d["params"][-1]["type"] == "vectors"
 

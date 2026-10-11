@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import sys
 import textwrap
@@ -12,7 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from .dataset import Dataset, WizError, upgrade
-from .runtime import JobError, get_module, list_modules
+from .runtime import JobError, get_module, list_modules, load_modules, module_source
 from .su import su2wiz, wiz2su
 
 
@@ -159,6 +160,10 @@ def module_reference(classes) -> str:
                 desc += " (repeatable)"
             if prm["table"]:
                 desc += f" (table `{prm['table']}`: one row per line)"
+            if prm["allow_none"]:
+                desc += " (`none` allowed)"
+            if prm["suffix"]:
+                desc += " (items may be `NAME:suffix`)"
             if prm["actions"]:
                 desc += " [" + ", ".join(prm["actions"]) + "]"
             out.append(f"| {name} | {prm['type']} | {default} | {cell(desc)} |")
@@ -167,7 +172,7 @@ def module_reference(classes) -> str:
 
 
 def _modules(args) -> None:
-    from . import modules  # noqa: F401
+    load_modules()
 
     if args.markdown:
         print(module_reference(list_modules()), end="")
@@ -179,12 +184,13 @@ def _modules(args) -> None:
     if not classes:
         print("no modules registered")
         return
-    rows = [(c.name, c.trace_behavior + (" (param-dependent)" if c.behavior_is_param_dependent()
-                                         else ""), "|".join(c.actions), c.describe()["help"])
+    rows = [(c.name, module_source(c),
+             c.trace_behavior + (" (param-dependent)" if c.behavior_is_param_dependent()
+                                 else ""), "|".join(c.actions), c.describe()["help"])
             for c in classes]
-    w = [max(len(r[i]) for r in rows) for i in range(3)]
+    w = [max(len(r[i]) for r in rows) for i in range(4)]
     for r in rows:
-        print(f"{r[0]:<{w[0]}}  {r[1]:<{w[1]}}  {r[2]:<{w[2]}}  {r[3]}".rstrip())
+        print("  ".join(f"{c:<{w[i]}}" for i, c in enumerate(r[:4])) + f"  {r[4]}".rstrip())
 
 
 def _key_values(params, repeatable=()) -> dict:
@@ -227,6 +233,28 @@ def _print_job_error(e: JobError) -> None:
     lead = src[:e.col - 1]
     print(f"    {src.expandtabs(1)}", file=sys.stderr)
     print(f"    {' ' * len(lead.expandtabs(1))}^", file=sys.stderr)
+
+
+class _StderrHandler(logging.StreamHandler):
+    """Writes to whatever sys.stderr is at the time of each message."""
+
+    @property
+    def stream(self):
+        return sys.stderr
+
+    @stream.setter
+    def stream(self, value):
+        pass
+
+
+def _plugin_warnings_to_stderr() -> None:
+    """Show plugin load failures as 'wiz: warning: ...' (once per process)."""
+    log = logging.getLogger("wiz.plugins")
+    if not log.handlers:
+        h = _StderrHandler()
+        h.setFormatter(logging.Formatter("wiz: warning: %(message)s"))
+        log.addHandler(h)
+        log.propagate = False
 
 
 def main(argv=None) -> int:
@@ -294,6 +322,7 @@ def main(argv=None) -> int:
     s.set_defaults(func=_modules)
 
     args = p.parse_args(argv)
+    _plugin_warnings_to_stderr()
     formatter = warnings.formatwarning
     prefix = f"{args.cmd}: "
     warnings.formatwarning = lambda msg, *a, **k: (

@@ -5,6 +5,25 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
 
 ## Unreleased
 
+### Plugins
+- Other packages contribute modules through entry points in the `wiz.modules`
+  group: a Python module whose import registers modules, a callable, or a Module
+  class. `wiz run`, `wiz modules` and `build_flow()` load them after the built-in
+  modules (`wiz.runtime.load_modules()`). A plugin that fails to load is skipped
+  with a warning naming it and the error, and its partial registrations are undone.
+- Each module records its source package: a `wiz modules` column (`builtin` for
+  core modules) and `"source"` in `describe()`.
+
+### Parameter types
+- `ints`, `floats`, `strs`: comma-separated lists (`gain_clip=0.5,2`).
+- `allow_none=True`: `none` in a job file (or `None` from Python) means no value,
+  overriding the default; `job_line()` writes it back.
+- `vectors` parameters declared `suffix=True` accept `NAME:suffix` items (e.g.
+  `MODEL:hilbert`): the name is checked against the stream, and the item converts to
+  a `VectorRef` (a `str` with `.name` and `.suffix`). Other vector parameters refuse
+  suffixes.
+- Descriptors gain `allow_none` and `suffix`.
+
 ### CLI and `list`
 - `wiz ... | head` no longer prints a BrokenPipeError traceback: the CLI exits
   quietly with status 141 (also for `wiz run` when a module writes to stdout).

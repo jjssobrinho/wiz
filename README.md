@@ -283,3 +283,73 @@ from wiz.runtime import Flow
 Flow([In(file="marm.wiz"), Sort(keys="cdp,-offset"), Out(file="cdp.wiz")]).run()
 load_job("demo.job").run(log_path="demo.log")
 ```
+
+## Writing a plugin
+
+Other packages can add modules. Declare an entry point in the `wiz.modules` group
+in the package's `pyproject.toml`:
+
+```toml
+[project.entry-points."wiz.modules"]
+wiz-gain = "wiz_gain.modules"              # a Python module: importing it registers
+# wiz-gain = "wiz_gain.modules:register"   # or a callable that registers when called
+```
+
+and register modules in it with `@register_module`:
+
+```python
+# wiz_gain/modules.py
+import numpy as np
+from wiz.runtime import Module, Param, register_module
+
+
+@register_module
+class Gain(Module):
+    """Scale vectors by a gain, clipped to a range."""
+    name = "gain"
+    params = (
+        Param("vectors", "vectors", default="TRACE", suffix=True,
+              help="vectors to scale; NAME:abs scales the absolute value"),
+        Param("gain", "float", required=True),
+        Param("gain_clip", "floats", default=[0.5, 2.0], help="min,max gain"),
+        Param("clip", "float", default=None, allow_none=True,
+              help="clip samples to +-clip; none: no clipping"),
+    )
+
+    def process(self, g):
+        lo, hi = self.values["gain_clip"]
+        for ref in self.values["vectors"]:          # VectorRef: .name, .suffix
+            x = np.abs(g.vectors[ref.name]) if ref.suffix == "abs" else g.vectors[ref.name]
+            x = x * np.clip(self.values["gain"], lo, hi)
+            if self.values["clip"] is not None:
+                x = np.clip(x, -self.values["clip"], self.values["clip"])
+            g.vectors[ref.name] = x.astype(np.float32)
+        yield g
+```
+
+`wiz run` and `wiz modules` load the built-in modules and then every installed
+plugin. Each module's source package shows up as a column in `wiz modules`
+(`builtin` for wiz's own) and as `"source"` in its JSON description. A plugin that
+fails to import (a missing dependency, a module name already taken) does not
+break wiz. It is skipped with `wiz: warning: plugin 'wiz-gain' (...) failed to
+load, skipped: <error>`, and any modules it registered before failing are removed.
+
+Parameter types (`Param(name, type, ...)`):
+
+| type | job-file value | converts to |
+|------|----------------|-------------|
+| `int`, `float`, `str`, `bool` | `3`, `0.5`, `text`, `true`/`false` | the value |
+| `ints`, `floats`, `strs` | `1,2,3`, `gain_clip=0.5,2`, `a,b` | a list |
+| `keys` | `fldr,-offset` (attribute names; `-` = descending) | list of str |
+| `expr` | `"1000*offset/1500"` | `wiz.expr.Expr` |
+| `selector` | `range(tracf, 1, 120, 10)`; `list(fldr, 1, 5)` | list of selectors |
+| `path` | relative to the job file's directory | `Path` |
+| `vector`, `vectors` | `TRACE`, `TRACE,MODEL` (must exist in the stream) | str, list of str |
+
+Options: `default`, `required`, `choices`, `actions` (limit to some actions),
+`multiple=True` (the key may be repeated), `table="name"` (one row per line),
+`allow_none=True` (`none` in a job file, `None` from Python, overriding the
+default), and `suffix=True` for `vectors`, where items may be `NAME:suffix` (e.g.
+`MODEL:hilbert`). The name before `:` is checked against the stream and the item
+becomes a `VectorRef` with `.name` and `.suffix`. Parameters without `suffix=True`
+refuse suffixes.
