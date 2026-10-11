@@ -1,9 +1,37 @@
 # Changelog
 
+## Unreleased
+
+### Format 0.2: named vectors
+- A dataset holds one or more vectors: named sample arrays sharing `ntr`, `nt`,
+  `dt` and the attribute columns, stored as `vectors/<NAME>.f32` (replacing
+  `traces.f32`) and listed in `meta.json` under `"vectors"`. The default vector is
+  `TRACE`.
+- Naming rules, enforced everywhere names are created: vectors `^[A-Z][A-Z0-9_]*$`,
+  attributes need at least one lower-case letter.
+- Readers accept format 0.1 (read-only, `traces.f32` exposed as `TRACE`) and 0.2,
+  and refuse other versions (previously any 0.x was accepted).
+- `wiz upgrade` migrates a 0.1 dataset in place, atomically (hard link + meta.json
+  switch); safe to re-run after an interruption.
+
+### API
+- `Dataset.vectors()`, `vector(name)`, `has_vector()`, `vector_stats()`,
+  `add_vector()`, `delete_vector()`, `rename_vector()`; `Dataset.traces` is an alias
+  for `vector("TRACE")`.
+- **Breaking:** `Dataset.read(index, names, vectors=None)` returns
+  `({vector: samples}, headers)` instead of `(samples, headers)`.
+- `DatasetWriter.define_vector()`; `append()` takes `{name: samples}` or, as before,
+  a single array for `TRACE`.
+- `su2wiz(..., vector=)`, `wiz2su(..., vector=)` (warns about vectors not exported);
+  `wiz su2wiz/wiz2su --vector`.
+- `wiz info` lists vectors before attributes; `--vector-stats` adds min/max/rms
+  per vector, computed in chunks.
+- `in vector=` / `out vector=`: a flow processes one vector of a dataset.
+
 ## 0.2.0
 
 Processing flows on top of the 0.1 format library. The on-disk format is unchanged
-(`wiz_version` stays `"0.1"`); [SPEC.md](SPEC.md) now also documents history
+(`wiz_version` stays `"0.1"`; format 0.2 came later, see above); [SPEC.md](SPEC.md) now also documents history
 entries, attribute renames and how jobs maintain `sorted_by` and `wiz_id`.
 
 ### Flow runtime (`wiz.runtime`)

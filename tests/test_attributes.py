@@ -44,7 +44,7 @@ def flow_out(ds, module, tmp_path, name="b.wiz"):
 
 
 def unchanged_traces(before: bytes, ds) -> None:
-    assert (ds.path / "traces.f32").read_bytes() == before
+    assert (ds.path / "vectors" / "TRACE.f32").read_bytes() == before
 
 
 # ----------------------------------------------------------------------------
@@ -240,7 +240,7 @@ def test_dataset_add_attribute_chunks(ds):
 # in place: wiz attr
 # ----------------------------------------------------------------------------
 def test_cli_attr_add_expr(ds, capsys):
-    traces = (ds.path / "traces.f32").read_bytes()
+    traces = (ds.path / "vectors" / "TRACE.f32").read_bytes()
     assert main(["attr", "add", str(ds.path), "name=wb2", "units=ms", f"expr={WB2}"]) == 0
     assert "attributes add name=wb2 type=f32 units=ms" in capsys.readouterr().out
     after = wiz.open(ds.path)
@@ -264,7 +264,7 @@ def test_in_place_add_is_chunked(ds, table):
 
 
 def test_cli_attr_add_value_and_file(ds, table):
-    traces = (ds.path / "traces.f32").read_bytes()
+    traces = (ds.path / "vectors" / "TRACE.f32").read_bytes()
     assert main(["attr", "add", str(ds.path), "name=line", "type=i32", "value=3"]) == 0
     assert main(["attr", "add", str(ds.path), "name=wb", "units=ms",
                  f"file={table}", "key=offset"]) == 0
@@ -285,7 +285,7 @@ def test_cli_attr_overwrite_sort_key(ds):
 
 
 def test_cli_attr_delete(ds):
-    traces = (ds.path / "traces.f32").read_bytes()
+    traces = (ds.path / "vectors" / "TRACE.f32").read_bytes()
     assert main(["attr", "delete", str(ds.path), "names=wb_twt,offset"]) == 0
     after = wiz.open(ds.path)
     assert set(after.attributes()) == {"fldr", "tracf"}
@@ -296,7 +296,7 @@ def test_cli_attr_delete(ds):
 
 
 def test_cli_attr_rename(ds):
-    traces = (ds.path / "traces.f32").read_bytes()
+    traces = (ds.path / "vectors" / "TRACE.f32").read_bytes()
     off, wb = np.array(ds.header("offset")), np.array(ds.header("wb_twt"))
     assert main(["attr", "rename", str(ds.path), "from=offset", "to=dist"]) == 0
     after = wiz.open(ds.path)

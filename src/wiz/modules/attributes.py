@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..dataset import DTYPES, PROTECTED, Dataset, WizError, cast_column
+from ..dataset import DTYPES, PROTECTED, Dataset, WizError, cast_column, is_attribute_name
 from ..runtime import Module, Param, StreamInfo, register_module
 from ..runtime.errors import ParamError
 
@@ -79,8 +79,9 @@ class Attributes(Module):
                          at_value=at_value)
 
     def _check_target(self, info: StreamInfo, param: str, name: str) -> None:
-        if not name.isidentifier():
-            self._fail(param, f"{name!r} is not a valid attribute name")
+        if not is_attribute_name(name):
+            self._fail(param, f"{name!r} is not a valid attribute name (an identifier with "
+                              f"at least one lower-case letter)")
         if name in PROTECTED:
             self._fail(param, f"{name!r} is managed by wiz and cannot be changed")
         if name in info.attributes and not self.values["overwrite"]:

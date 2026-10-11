@@ -6,7 +6,8 @@ from pathlib import Path
 
 import numpy as np
 
-from ..dataset import Dataset, DatasetWriter, WizError, _tmp_sibling
+from ..dataset import (DEFAULT_VECTOR, Dataset, DatasetWriter, WizError, _tmp_sibling,
+                       is_vector_name)
 from ..runtime import Gather, Module, Param, StreamInfo, register_module
 from ..runtime.errors import ParamError
 from ..select import combined_mask
@@ -32,13 +33,15 @@ class _WizSource:
         self.ntr, self.nt, self.dt, self.t0 = self.ds.ntr, self.ds.nt, self.ds.dt, self.ds.t0
         self.sort_keys = self.ds.sorted_by
         self.attributes = self.ds.attributes(hidden=True)
+        self.vector_names = list(self.ds.vectors())
 
     def columns(self, names) -> dict:
         return {n: self.ds.header(n) for n in names}      # memmaps, nothing copied
 
-    def read(self, index):
-        """(data, headers) for a slice or an ascending index array."""
-        return self.ds.read(index, names=list(self.attributes))
+    def read(self, index, vector: str = DEFAULT_VECTOR):
+        """(samples of one vector, headers) for a slice or an ascending index array."""
+        vecs, hdr = self.ds.read(index, names=list(self.attributes), vectors=[vector])
+        return vecs[vector], hdr
 
 
 class _SuSource:
@@ -47,6 +50,7 @@ class _SuSource:
         self.ntr, self.nt, self.dt, self.t0 = self.su.ntr, self.su.nt, self.su.dt, self.su.t0
         self.sort_keys = None
         self.attributes = {**self.su.attributes(), "wiz_id": dict(WIZ_ID)}
+        self.vector_names = [DEFAULT_VECTOR]   # an SU file holds one sample array
 
     def columns(self, names) -> dict:
         names = list(names)
@@ -55,7 +59,7 @@ class _SuSource:
             cols["wiz_id"] = np.arange(self.ntr, dtype=np.int64)
         return cols
 
-    def read(self, index):
+    def read(self, index, vector: str = DEFAULT_VECTOR):
         """(data, headers) for a slice or an ascending index array."""
         data, hdr = self.su.read(index)
         ids = np.arange(index.start, index.stop) if isinstance(index, slice) else index
@@ -89,6 +93,8 @@ class In(Module):
                    "ANDed (repeat select= or separate with ';')"),
         Param("chunk", "int", default=1000,
               help="traces per chunk when the input has no sort order"),
+        Param("vector", "str", default=DEFAULT_VECTOR,
+              help="the vector (sample array) of a wiz dataset to read"),
     )
 
     def validate(self, info):
@@ -104,6 +110,11 @@ class In(Module):
         except WizError as e:
             raise ParamError(self.name, "file", f"parameter 'file': {e}",
                              at_value=True) from None
+        vec = self.values["vector"]
+        if vec not in self.src.vector_names:
+            raise ParamError(self.name, "vector", f"parameter 'vector': {path} has no vector "
+                             f"{vec!r} (vectors: {', '.join(self.src.vector_names)})",
+                             at_value=True)
         out = source_info(self.src)
         for s in self.values["select"] or ():
             self.require_attributes(out, [s.key], param="select")
@@ -140,17 +151,22 @@ class In(Module):
         else:
             self.log.info("%s: %s: %d traces", self.name, file, src.ntr)
 
+        vec = self.values["vector"]
+
+        def read(index):
+            return src.read(index, vec)
+
         if order:
             idx = idx[sort_permutation({k: np.asarray(cols[k])[idx] for k in need}, order)]
         if k0 is not None:
             keys = np.asarray(cols[k0])[idx]
             for run in runs(keys):
-                data, hdr = read_ordered(src.read, idx[run])
+                data, hdr = read_ordered(read, idx[run])
                 yield Gather((keys[run.start].item(),), hdr, data)
         else:
             step = self.values["chunk"]
             for a in range(0, len(idx), step):
-                data, hdr = read_ordered(src.read, idx[a:a + step])
+                data, hdr = read_ordered(read, idx[a:a + step])
                 yield Gather(None, hdr, data)
 
 
@@ -167,6 +183,8 @@ class Out(Module):
               help="wiz or su; default from the extension (.su), else wiz"),
         Param("drop", "keys", help="attributes to leave out"),
         Param("overwrite", "bool", default=False, help="replace an existing output"),
+        Param("vector", "str", default=DEFAULT_VECTOR,
+              help="vector name the samples are written under (wiz output)"),
     )
 
     def __init__(self, *args, **kwargs):
@@ -178,6 +196,10 @@ class Out(Module):
     def validate(self, info):
         path = self.values["file"]
         fmt = self.values["format"] or ("su" if path.suffix.lower() == ".su" else "wiz")
+        if not is_vector_name(self.values["vector"]):
+            raise ParamError(self.name, "vector", f"parameter 'vector': "
+                             f"{self.values['vector']!r} is not a valid vector name "
+                             f"([A-Z][A-Z0-9_]*)", at_value=True)
         drop = self.values["drop"] or []
         if drop:
             self.require_attributes(info, drop, param="drop")
@@ -239,7 +261,7 @@ class Out(Module):
                            f"announced by the stream")
         cols = {n: g.headers[n] for n in self.names}
         if self._writer is not None:
-            self._writer.append(g.data, cols)
+            self._writer.append({self.values["vector"]: g.data}, cols)
         else:
             rec = encode_su(cols, g.data, self.dt_us, self.info.t0, "<", self._lossy)
             self._su[1].write(rec.tobytes())

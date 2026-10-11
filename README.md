@@ -2,11 +2,13 @@
 
 Seismic processing framework built around the **wiz** trace format: SU/SEG-Y-like
 traces with a columnar header store, so attributes can be added or removed
-without rewriting the data. Format details: [docs/SPEC.md](docs/SPEC.md);
+without rewriting the data. A dataset can hold several named sample arrays
+(*vectors*, e.g. `TRACE`, `RAW`, `FILT`) sharing the same headers. Format details: [docs/SPEC.md](docs/SPEC.md);
 changes: [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
-Status (0.2.0): format library, SU conversion, a streaming flow runtime driven by
+Status: format 0.2 (named vectors), SU conversion, a streaming flow runtime driven by
 job files, and the modules `in`, `out`, `sort`, `attributes`, `list` and `qcamp`.
+Datasets written by wiz 0.2.0 (format 0.1) open read-only; `wiz upgrade` migrates them.
 
 ## Install
 
@@ -20,8 +22,10 @@ WIZ_TEST_SU=/path/to/shots.su pytest     # plus real-data tests (SU round trip, 
 
 ```bash
 wiz su2wiz marm.su marm.wiz             # convert (byte-identical round trip back to SU)
-wiz info marm.wiz                       # describe a dataset
-wiz wiz2su marm.wiz marm_back.su        # --big-endian for XDR output
+wiz su2wiz raw.su marm.wiz --vector RAW # ... into a named vector (default TRACE)
+wiz info marm.wiz [--vector-stats]      # describe a dataset (vectors, attributes)
+wiz wiz2su marm.wiz marm_back.su        # export vector TRACE; --vector NAME, --big-endian
+wiz upgrade old.wiz                     # migrate a format 0.1 dataset in place
 
 wiz run job.job [--dry-run]             # run a job file (see below)
 wiz modules [NAME] [--markdown]         # list modules, describe one (JSON), or print the reference
@@ -83,6 +87,8 @@ WIZ_TEST_SU=/data/marm.su TMP=/tmp/qc wiz run examples/marmousi_qc.job
 * Progress goes to stderr at most every 2 s, followed by a summary table (gathers
   and traces in/out and seconds per step). Both are also written to `<job>.log`
   next to the job file, after a copy of the job text.
+* A flow carries one vector: `in vector=NAME` picks it (default `TRACE`) and
+  `out vector=NAME` names it in the output.
 * Gathers are runs of traces sharing the primary sort key. Modules that need them
   (`sort scope=gather`, `list gathers=true`, `qcamp summary=`) refuse an unsorted
   stream at validation, telling you to add a `sort`.
@@ -128,6 +134,7 @@ Read traces from a wiz dataset or an SU file. (source)
 | `file` **required** | path |  | wiz dataset (directory) or SU file |
 | `select` | selector |  | list(key, v1, ...) or range(key, min, max[, step]); several are ANDed (repeat select= or separate with ';') (repeatable) |
 | `chunk` | int | `1000` | traces per chunk when the input has no sort order |
+| `vector` | str | `TRACE` | the vector (sample array) of a wiz dataset to read |
 
 ### `list`
 
@@ -150,6 +157,7 @@ Write the stream to a wiz dataset or an SU file; gathers pass through. (trace be
 | `format` | str |  | wiz or su; default from the extension (.su), else wiz (one of `wiz`, `su`) |
 | `drop` | keys |  | attributes to leave out |
 | `overwrite` | bool | `false` | replace an existing output |
+| `vector` | str | `TRACE` | vector name the samples are written under (wiz output) |
 
 ### `qcamp`
 
@@ -185,10 +193,13 @@ wb = np.sqrt(1300.0**2 + off**2) / 1500 * 1000  # e.g. water-bottom twt, ms
 ds.add_attribute("wb_twt", wb, type="f32", units="ms")
 
 order = np.lexsort((ds.header("offset"), ds.header("fldr")))  # sort by fldr, offset
-data, hdr = ds.read(order[:240], names=["fldr", "offset", "wb_twt"])
+vecs, hdr = ds.read(order[:240], names=["fldr", "offset", "wb_twt"])   # vecs["TRACE"]
 
 with wiz.DatasetWriter("new.wiz", nt=ds.nt, dt=ds.dt, sorted_by=["fldr", "offset"]) as w:
-    w.append(data, hdr)
+    w.append(vecs, hdr)                       # or w.append(array, hdr) for TRACE alone
+
+ds.add_vector("SQUARED", np.square(ds.traces))  # vectors: add/delete/rename_vector
+ds.vectors()                                    # {"TRACE": {"type": "f32"}, "SQUARED": ...}
 ```
 
 Flows can also be built in Python:

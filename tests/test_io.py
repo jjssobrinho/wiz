@@ -119,8 +119,9 @@ def test_wiz_identity(tmp_path):
     assert b.sorted_by == ["fldr", "offset"]
     h = b.meta["history"][-1]
     assert h["op"] == "wiz run" and h["job"] is None and h["step"] == 2
-    assert h["flow"] == [f"in file={a.path} chunk=1000",
-                         f"out file={tmp_path / 'b.wiz'} overwrite=false", "capture"]
+    assert h["flow"] == [f"in file={a.path} chunk=1000 vector=TRACE",
+                         f"out file={tmp_path / 'b.wiz'} overwrite=false vector=TRACE",
+                         "capture"]
     # sorted input gives real gathers, passed through out unchanged
     assert [g.key for g in cap.gathers] == [(k,) for k in range(1, 7)]
     assert all(g.ntr == 20 for g in cap.gathers)
@@ -309,7 +310,7 @@ def test_wiz_run_end_to_end(tmp_path, capsys):
     assert ds.ntr == 30
     h = ds.meta["history"][-1]
     assert h["job"] == str(job.resolve())
-    assert h["flow"][1] == f"out file={tmp_path / 'qc.wiz'} overwrite=false"
+    assert h["flow"][1] == f"out file={tmp_path / 'qc.wiz'} overwrite=false vector=TRACE"
     log = (tmp_path / "qc.log").read_text()
     assert "30 of 500 traces selected" in log and "wrote 30 traces" in log
 

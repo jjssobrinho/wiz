@@ -6,7 +6,7 @@ import os
 
 import numpy as np
 
-from ..dataset import PROTECTED, _tmp_sibling
+from ..dataset import PROTECTED, _tmp_sibling, is_attribute_name
 from ..formatting import format_number
 from ..runtime import Module, Param, register_module
 from ..runtime.errors import ParamError
@@ -34,7 +34,7 @@ class Qcamp(Module):
 
     def validate(self, info):
         out = self.values["out"]
-        if not out.isidentifier() or out in PROTECTED:
+        if not is_attribute_name(out) or out in PROTECTED:
             raise ParamError(self.name, "out", f"parameter 'out': {out!r} cannot be used as "
                              f"an attribute name", at_value=True)
         if out in info.attributes:

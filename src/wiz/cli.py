@@ -1,15 +1,16 @@
-"""Command line entry point:  wiz info | su2wiz | wiz2su | run | attr | list | modules"""
+"""Command line entry point:  wiz info | upgrade | su2wiz | wiz2su | run | attr | list | modules"""
 from __future__ import annotations
 
 import argparse
 import json
 import sys
 import textwrap
+import warnings
 from pathlib import Path
 
 import numpy as np
 
-from .dataset import Dataset, WizError
+from .dataset import Dataset, WizError, upgrade
 from .runtime import JobError, get_module, list_modules
 from .su import su2wiz, wiz2su
 
@@ -22,6 +23,18 @@ def _info(args) -> None:
     print(f"  samples   {ds.nt}   dt {ds.dt:g} ms   t0 {t0}   "
           f"length {(ds.nt - 1) * ds.dt:g} ms")
     print(f"  sorted_by {ds.sorted_by}")
+    fmt = ds.format + ("  (read-only; run `wiz upgrade` to migrate)" if ds.format == "0.1" else "")
+    print(f"  format    {fmt}")
+    vecs = ds.vectors()
+    print(f"  vectors ({len(vecs)}):")
+    vw = max(len(n) for n in vecs)
+    for name, spec in vecs.items():
+        line = f"    {name:<{vw}}  {spec['type']}"
+        if args.vector_stats:
+            st = ds.vector_stats(name)
+            line += ("  -" if st["min"] is None else
+                     f"  min {st['min']:g}  max {st['max']:g}  rms {st['rms']:g}")
+        print(line)
     attrs = ds.attributes(hidden=args.all)
     print(f"  attributes ({len(attrs)}):")
     w = max((len(n) for n in attrs), default=4)
@@ -30,6 +43,13 @@ def _info(args) -> None:
         rng = f"{np.min(col):g} .. {np.max(col):g}" if ds.ntr else "-"
         units = spec.get("units", "")
         print(f"    {name:<{w}}  {spec['type']}  {units:<3}  {rng}")
+
+
+def _upgrade(args) -> None:
+    if upgrade(args.dataset):
+        print(f"{args.dataset}: upgraded to format {Dataset.open(args.dataset).format}")
+    else:
+        print(f"{args.dataset}: already format {Dataset.open(args.dataset).format}")
 
 
 def _attr_list(attrs: dict, prev: dict | None) -> list[str]:
@@ -189,7 +209,13 @@ def main(argv=None) -> int:
     s = sub.add_parser("info", help="describe a wiz dataset")
     s.add_argument("dataset")
     s.add_argument("--all", action="store_true", help="include hidden attributes")
+    s.add_argument("--vector-stats", action="store_true",
+                   help="min/max/rms of each vector (reads all samples, in chunks)")
     s.set_defaults(func=_info)
+
+    s = sub.add_parser("upgrade", help="migrate a format 0.1 dataset to the current format")
+    s.add_argument("dataset")
+    s.set_defaults(func=_upgrade)
 
     s = sub.add_parser("su2wiz", help="convert SU to wiz")
     s.add_argument("su")
@@ -197,16 +223,19 @@ def main(argv=None) -> int:
     s.add_argument("--overwrite", action="store_true")
     s.add_argument("--keep-all", action="store_true",
                    help="store every SU header field, even all-zero ones")
+    s.add_argument("--vector", default="TRACE", help="vector name for the samples (TRACE)")
     s.set_defaults(func=lambda a: su2wiz(a.su, a.wiz, overwrite=a.overwrite,
-                                         keep_all=a.keep_all))
+                                         keep_all=a.keep_all, vector=a.vector))
 
     s = sub.add_parser("wiz2su", help="convert wiz to SU")
     s.add_argument("wiz")
     s.add_argument("su")
     s.add_argument("--overwrite", action="store_true")
     s.add_argument("--big-endian", action="store_true", help="write XDR/big-endian SU")
+    s.add_argument("--vector", default="TRACE", help="vector to export (TRACE)")
     s.set_defaults(func=lambda a: wiz2su(a.wiz, a.su, overwrite=a.overwrite,
-                                         endian=">" if a.big_endian else "<"))
+                                         endian=">" if a.big_endian else "<",
+                                         vector=a.vector))
 
     s = sub.add_parser("run", help="validate and run a job file")
     s.add_argument("job")
@@ -238,6 +267,10 @@ def main(argv=None) -> int:
     s.set_defaults(func=_modules)
 
     args = p.parse_args(argv)
+    formatter = warnings.formatwarning
+    prefix = f"{args.cmd}: "
+    warnings.formatwarning = lambda msg, *a, **k: (
+        f"wiz {args.cmd}: warning: {str(msg).removeprefix(prefix)}\n")
     try:
         args.func(args)
     except JobError as e:
@@ -246,6 +279,8 @@ def main(argv=None) -> int:
     except WizError as e:
         print(f"wiz {args.cmd}: error: {e}", file=sys.stderr)
         return 1
+    finally:
+        warnings.formatwarning = formatter
     return 0
 
 

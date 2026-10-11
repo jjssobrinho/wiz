@@ -18,7 +18,8 @@ from pathlib import Path
 
 import numpy as np
 
-from .dataset import DTYPES, Dataset, DatasetWriter, WizError, _tmp_sibling
+from .dataset import (DEFAULT_VECTOR, DTYPES, Dataset, DatasetWriter, WizError, _tmp_sibling,
+                      check_vector_name)
 
 # (name, numpy type code) in on-disk order; 240 bytes total
 SU_FIELDS: list[tuple[str, str]] = [
@@ -200,17 +201,20 @@ class SuFile:
 
 
 def su2wiz(su_path, wiz_path, chunk: int = 20000, overwrite: bool = False,
-           keep_all: bool = False) -> Dataset:
-    """Convert an SU file to a wiz dataset."""
+           keep_all: bool = False, vector: str = DEFAULT_VECTOR) -> Dataset:
+    """Convert an SU file to a wiz dataset; the samples become the given vector."""
+    check_vector_name(vector)
     su = SuFile(su_path, keep_all=keep_all, chunk=chunk)
     w = DatasetWriter(wiz_path, nt=su.nt, dt=su.dt, t0=su.t0, overwrite=overwrite)
     try:
+        w.define_vector(vector)
         for n, spec in su.attributes().items():
             w.define(n, spec["type"], units=spec.get("units"))
         w.add_history(op="su2wiz", source=str(Path(su_path).resolve()),
                       endian="little" if su.endian == "<" else "big")
         for a in range(0, su.ntr, chunk):
-            w.append(*su.read(slice(a, min(a + chunk, su.ntr))))
+            data, cols = su.read(slice(a, min(a + chunk, su.ntr)))
+            w.append({vector: data}, cols)
         return w.close()
     except BaseException:
         w.abort()
@@ -277,15 +281,22 @@ def encode_su(cols, data, dt_us: int, t0, endian: str = "<",
 
 
 def wiz2su(wiz_path, su_path, endian: str = "<", chunk: int = 20000,
-           overwrite: bool = False) -> None:
-    """Convert a wiz dataset to an SU file. Non-SU attributes are dropped."""
+           overwrite: bool = False, vector: str = DEFAULT_VECTOR) -> None:
+    """Convert one vector of a wiz dataset to an SU file. Non-SU attributes are dropped."""
     if endian not in ("<", ">"):
         raise WizError("endian must be '<' or '>'")
     su_path = Path(su_path)
     if su_path.exists() and not overwrite:
         raise WizError(f"{su_path} already exists (use overwrite=True)")
     ds = Dataset.open(wiz_path)
+    if not ds.has_vector(vector):
+        raise WizError(f"{wiz_path}: no vector {vector!r} to export "
+                       f"(vectors: {', '.join(ds.vectors())})")
     dt_us = su_dt_us(ds.nt, ds.dt)
+    others = [v for v in ds.vectors() if v != vector]
+    if others:
+        warnings.warn(f"wiz2su: only vector {vector} was exported; not exported: {others}",
+                      stacklevel=2)
 
     custom = sorted(n for n in ds.attributes() if n not in SU_KEYS)
     if custom:
@@ -293,6 +304,7 @@ def wiz2su(wiz_path, su_path, endian: str = "<", chunk: int = 20000,
                       stacklevel=2)
 
     present = [n for n, _ in SU_FIELDS if ds.has(n)]
+    samples = ds.vector(vector)
     lossy: set[str] = set()
     tmp = _tmp_sibling(su_path)
     try:
@@ -300,7 +312,7 @@ def wiz2su(wiz_path, su_path, endian: str = "<", chunk: int = 20000,
             for a in range(0, ds.ntr, chunk):
                 b = min(a + chunk, ds.ntr)
                 cols = {n: np.asarray(ds.header(n)[a:b]) for n in present}
-                f.write(encode_su(cols, ds.traces[a:b], dt_us, ds.t0, endian, lossy).tobytes())
+                f.write(encode_su(cols, samples[a:b], dt_us, ds.t0, endian, lossy).tobytes())
         os.replace(tmp, su_path)
     except BaseException:
         tmp.unlink(missing_ok=True)

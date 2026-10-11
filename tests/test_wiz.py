@@ -211,8 +211,8 @@ def test_sorted_by_persists_and_validates(su_file, tmp_path):
 def test_read_subset_by_index(su_file, tmp_path):
     ds = wiz.su2wiz(su_file, tmp_path / "d.wiz")
     order = np.lexsort((ds.header("offset"), -ds.header("fldr")))
-    data, hdr = ds.read(order[:10], names=["fldr", "offset"])
-    assert data.shape == (10, ds.nt)
+    vecs, hdr = ds.read(order[:10], names=["fldr", "offset"])
+    assert vecs["TRACE"].shape == (10, ds.nt)
     assert np.all(hdr["fldr"] == ds.header("fldr").max())
 
 

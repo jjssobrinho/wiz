@@ -99,7 +99,8 @@ class Sort(Module):
             names = list(self.info.attributes)
 
             def read(index):
-                return ds.read(index, names=names)
+                vecs, hdr = ds.read(index, names=names, vectors=["TRACE"])
+                return vecs["TRACE"], hdr
 
             for run in runs(k0):
                 data, hdr = read_ordered(read, perm[run])

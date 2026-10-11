@@ -121,7 +121,7 @@ def test_list_validation_errors(tmp_path, params, msg):
 def test_cli_list_reads_no_traces(tmp_path, capsys):
     ds = make_wiz(tmp_path / "a.wiz")
     expected_wb = np.array(ds.header("wb_twt"))
-    (ds.path / "traces.f32").write_bytes(b"")     # any trace read would now fail
+    (ds.path / "vectors" / "TRACE.f32").write_bytes(b"")     # any trace read would now fail
     assert main(["list", str(ds.path), "keys=fldr,offset,wb_twt",
                  "select=list(fldr, 3)", "select=range(offset, 100, 200)"]) == 0
     rows = table(capsys.readouterr().out)
