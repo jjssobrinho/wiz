@@ -1,0 +1,49 @@
+{
+  "wiz_version": "0.1",
+  "ntr": 8,
+  "nt": 16,
+  "dt": 2.0,
+  "t0": 4.0,
+  "sorted_by": [
+    "fldr",
+    "-offset"
+  ],
+  "attributes": {
+    "fldr": {
+      "type": "i32"
+    },
+    "offset": {
+      "type": "f32",
+      "units": "m"
+    },
+    "sx": {
+      "type": "f64",
+      "units": "m"
+    },
+    "cdp": {
+      "type": "i64"
+    },
+    "wb_twt": {
+      "type": "f32",
+      "created_by": "attributes add",
+      "units": "ms"
+    },
+    "wiz_id": {
+      "type": "i64",
+      "hidden": true
+    }
+  },
+  "history": [
+    {
+      "time": "2026-10-10T23:45:54",
+      "op": "su2wiz",
+      "source": "/data/tiny.su",
+      "endian": "little"
+    },
+    {
+      "time": "2026-10-10T23:45:54",
+      "op": "wiz attr",
+      "command": "attributes add name=wb_twt units=ms value=600"
+    }
+  ]
+}
