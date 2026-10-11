@@ -5,6 +5,13 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
 
 ## Unreleased
 
+### CLI and `list`
+- `wiz ... | head` no longer prints a BrokenPipeError traceback: the CLI exits
+  quietly with status 141 (also for `wiz run` when a module writes to stdout).
+- `list gathers=true` no longer prints min/max columns for the gather key itself.
+- `list` prints floating-point values with 5 significant digits (`0.0023439`,
+  `1.0673`); `digits=` changes it. Integers print in full; columns stay aligned.
+
 ### Job files
 - A module no longer has to fit on one line: it starts on a line at column 1 and
   every following indented line continues it. **Breaking:** an indented line now

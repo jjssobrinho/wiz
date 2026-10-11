@@ -198,7 +198,8 @@ Print attribute values per trace (or per gather); gathers pass through. (trace b
 |-----------|------|---------|-------------|
 | `keys` **required** | keys |  | attributes to print |
 | `every` | int | `1` | print every Nth trace (every Nth gather with gathers=true) |
-| `gathers` | bool | `false` | one line per gather: key, trace count, min and max of each key |
+| `gathers` | bool | `false` | one line per gather: key, trace count, min and max of each other key |
+| `digits` | int | `5` | significant digits of floating-point values |
 | `file` | path |  | write to this file instead of stdout |
 
 ### `out`

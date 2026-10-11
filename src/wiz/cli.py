@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import textwrap
 import warnings
@@ -299,6 +300,14 @@ def main(argv=None) -> int:
         f"wiz {args.cmd}: warning: {str(msg).removeprefix(prefix)}\n")
     try:
         args.func(args)
+    except BrokenPipeError:
+        # the reader closed stdout (e.g. `wiz list ... | head`): point stdout at
+        # /dev/null so the interpreter's final flush cannot fail again, and exit
+        # like a process killed by SIGPIPE (128 + 13)
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
+        os.close(devnull)
+        return 141
     except JobError as e:
         _print_job_error(e)
         return 1

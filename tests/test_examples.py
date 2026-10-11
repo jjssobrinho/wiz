@@ -40,7 +40,7 @@ def test_marmousi_qc_example(tmp_path, monkeypatch, capsys):
 
     assert main(["run", str(job)]) == 0
     listing = capsys.readouterr().out.splitlines()
-    assert listing[0].split()[:4] == ["fldr", "ntr", "min(fldr)", "max(fldr)"]
+    assert listing[0].split()[:4] == ["fldr", "ntr", "min(offset)", "max(offset)"]
     assert len(listing) == 1 + nshots
 
     # log summary: one row per step; trace counts consistent along the flow

@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 
 from ..dataset import WizError, _tmp_sibling
-from ..formatting import TYPE_WIDTH, format_number
+from ..formatting import format_number, number_width
 from ..runtime import Module, Param, register_module
 from ..runtime.errors import ParamError
 from ..select import combined_mask
@@ -28,7 +28,9 @@ class List(Module):
         Param("every", "int", default=1,
               help="print every Nth trace (every Nth gather with gathers=true)"),
         Param("gathers", "bool", default=False,
-              help="one line per gather: key, trace count, min and max of each key"),
+              help="one line per gather: key, trace count, min and max of each other key"),
+        Param("digits", "int", default=5,
+              help="significant digits of floating-point values"),
         Param("file", "path", help="write to this file instead of stdout"),
     )
 
@@ -49,6 +51,10 @@ class List(Module):
         if self.values["every"] < 1:
             raise ParamError(self.name, "every", "parameter 'every': must be at least 1",
                              at_value=True)
+        digits = self.values["digits"]
+        if not 1 <= digits <= 17:
+            raise ParamError(self.name, "digits", "parameter 'digits': must be between "
+                             "1 and 17", at_value=True)
         f = self.values["file"]
         if f is not None and not f.parent.is_dir():
             raise ParamError(self.name, "file", f"parameter 'file': directory {f.parent} "
@@ -57,11 +63,14 @@ class List(Module):
         if self.values["gathers"]:
             kname = info.sort_keys[0].lstrip("-") if info.sort_keys else "key"
             ktype = info.attributes.get(kname, {}).get("type", "f64")
-            cols = [(kname, TYPE_WIDTH[ktype]), ("ntr", 8)]
-            for k in keys:
-                cols += [(f"min({k})", TYPE_WIDTH[types[k]]), (f"max({k})", TYPE_WIDTH[types[k]])]
+            cols = [(kname, number_width(ktype, digits)), ("ntr", 8)]
+            # the key column already shows the gather key's value
+            self.range_keys = [k for k in keys if k != kname]
+            for k in self.range_keys:
+                w = number_width(types[k], digits)
+                cols += [(f"min({k})", w), (f"max({k})", w)]
         else:
-            cols = [(k, TYPE_WIDTH[types[k]]) for k in keys]
+            cols = [(k, number_width(types[k], digits)) for k in keys]
         self.columns = [(name, max(len(name), w)) for name, w in cols]
         return info.replace()
 
@@ -84,17 +93,20 @@ class List(Module):
         every = self.values["every"]
         first = (-self._n) % every
         cols = [headers[k] for k in self.values["keys"]]
+        digits = self.values["digits"]
         for i in range(first, ntr, every):
-            self._line([format_number(c[i]) for c in cols])
+            self._line([format_number(c[i], digits) for c in cols])
         self._n += ntr
 
     def emit_gather(self, key, headers, ntr: int) -> None:
         """One line for a gather (every Nth gather)."""
         if self._n % self.values["every"] == 0:
-            cells = [format_number(key[0]) if key else "", str(ntr)]
-            for k in self.values["keys"]:
+            digits = self.values["digits"]
+            cells = [format_number(key[0], digits) if key else "", str(ntr)]
+            for k in self.range_keys:
                 col = np.asarray(headers[k])
-                cells += [format_number(col.min()), format_number(col.max())] if ntr else ["", ""]
+                cells += ([format_number(col.min(), digits), format_number(col.max(), digits)]
+                          if ntr else ["", ""])
             self._line(cells)
         self._n += 1
 

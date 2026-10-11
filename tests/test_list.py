@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -36,6 +38,17 @@ def test_format_number():
     assert format_number(-np.inf) == "-inf"
 
 
+def test_format_number_significant_digits():
+    assert format_number(np.float32(0.00234388), 5) == "0.0023439"
+    assert format_number(np.float64(1.067312), 5) == "1.0673"
+    assert format_number(np.float64(523456.78), 5) == "5.2346e+05"
+    assert format_number(np.float64(523456.78), 8) == "523456.78"
+    assert format_number(np.float32(600.0), 5) == "600"
+    assert format_number(np.int64(123456789), 5) == "123456789"      # integers stay whole
+    assert format_number(np.float64(-1.23456e-100), 5) == "-1.2346e-100"
+    assert format_number(0.0, 5) == "0" and format_number(np.nan, 5) == "nan"
+
+
 def test_list_per_trace(tmp_path, capsys):
     ds = make_wiz(tmp_path / "a.wiz")
     cap = Capture()
@@ -48,7 +61,7 @@ def test_list_per_trace(tmp_path, capsys):
     rows = table(out)[1:]
     assert rows[0][:2] == ["2", "25"] and rows[-1][:2] == ["2", "500"]
     wb = ds.header("wb_twt")[20:40]
-    assert [r[2] for r in rows] == [format_number(v) for v in wb]
+    assert [r[2] for r in rows] == [format_number(v, 5) for v in wb]
     # gathers pass through unchanged
     assert [g.key for g in cap.gathers] == [(2,)]
     np.testing.assert_array_equal(cap.gathers[0].vectors["TRACE"], ds.traces[20:40])
@@ -73,7 +86,7 @@ def test_list_gathers(tmp_path, capsys):
     for shot, r in enumerate(rows[1:]):
         sl = slice(20 * shot, 20 * shot + 20)
         assert r[:4] == [str(shot + 1), "20", "25", "500"]
-        assert r[4:] == [format_number(wb[sl].min()), format_number(wb[sl].max())]
+        assert r[4:] == [format_number(wb[sl].min(), 5), format_number(wb[sl].max(), 5)]
     assert len({len(line) for line in out.strip("\n").splitlines()}) == 1
 
 
@@ -127,7 +140,7 @@ def test_cli_list_reads_no_traces(tmp_path, capsys):
     rows = table(capsys.readouterr().out)
     assert rows[0] == ["fldr", "offset", "wb_twt"]
     assert [r[1] for r in rows[1:]] == ["100", "125", "150", "175", "200"]
-    assert rows[1][2] == format_number(expected_wb[40 + 3])
+    assert rows[1][2] == format_number(expected_wb[40 + 3], 5)
 
 
 def test_cli_list_gathers_and_every(tmp_path, capsys):
@@ -146,7 +159,7 @@ def test_cli_list_su_file(tmp_path, capsys):
                  "select=list(tracf, 7)", "file=" + str(tmp_path / "l.txt")]) == 0
     rows = table((tmp_path / "l.txt").read_text())
     assert len(rows) == 11
-    assert rows[1] == ["1", "7", format_number(tr["hdr"]["sx"][6] / 100)]
+    assert rows[1] == ["1", "7", format_number(tr["hdr"]["sx"][6] / 100, 5)]
 
 
 def test_cli_list_errors(tmp_path, capsys):
@@ -180,3 +193,40 @@ def test_qc_job(tmp_path, capsys):
     assert all(float(r[3]) > 0 for r in rows[1:])
     assert (tmp_path / "qc.csv").read_text().splitlines()[0] == \
         "fldr,ntr,mean_rms,median_rms,nan_count"
+
+
+def test_list_gathers_skip_range_of_the_gather_key(tmp_path, capsys):
+    ds = make_wiz(tmp_path / "a.wiz")
+    run(In(file=ds.path), List(keys="fldr,offset", gathers=True))
+    rows = table(capsys.readouterr().out)
+    assert rows[0] == ["fldr", "ntr", "min(offset)", "max(offset)"]
+    assert rows[1] == ["1", "20", "25", "500"]
+
+
+def test_list_digits_and_alignment(tmp_path, capsys):
+    ds = make_wiz(tmp_path / "a.wiz")
+    wb = ds.header("wb_twt")
+    run(In(file=ds.path), List(keys="fldr,wb_twt", digits=3))
+    out = capsys.readouterr().out
+    lines = out.strip("\n").splitlines()
+    assert len({len(line) for line in lines}) == 1
+    assert [r[1] for r in table(out)[1:]] == [f"{float(v):.3g}" for v in wb]
+    with pytest.raises(WizError, match="parameter 'digits': must be between 1 and 17"):
+        run(In(file=ds.path), List(keys="fldr", digits=0))
+
+
+def test_cli_list_into_closed_pipe_exits_quietly(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    make_wiz(tmp_path / "a.wiz", ntr=4000, nt=4)       # ~1 MB of listing, more than a pipe holds
+    src = str(Path(__file__).resolve().parent.parent / "src")
+    env = {**os.environ, "PYTHONPATH": src + os.pathsep + os.environ.get("PYTHONPATH", "")}
+    cmd = (f"{sys.executable} -m wiz.cli list {tmp_path / 'a.wiz'} keys=fldr,offset,wb_twt"
+           f" | head -3")
+    r = subprocess.run(["bash", "-o", "pipefail", "-c", cmd], capture_output=True,
+                       text=True, env=env, timeout=120)
+    assert len(r.stdout.splitlines()) == 3
+    assert "Traceback" not in r.stderr and "BrokenPipe" not in r.stderr, r.stderr
+    assert r.returncode == 141

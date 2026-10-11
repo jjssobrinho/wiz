@@ -165,6 +165,8 @@ class Flow:
                     return
                 except WizError as e:
                     raise self._error(steps[i], f"{_msg(e)}{_on(g_in)}", e) from e
+                except BrokenPipeError:     # stdout closed (e.g. `| head`); the CLI exits quietly
+                    raise
                 except Exception as e:
                     raise self._error(steps[i], f"failed{_on(g_in)}: "
                                                 f"{type(e).__name__}: {e}", e) from e
@@ -196,6 +198,8 @@ class Flow:
             return iter(fn(*args))
         except WizError as e:
             raise self._error(self.steps[i], _msg(e), e) from e
+        except BrokenPipeError:
+            raise
         except Exception as e:
             raise self._error(self.steps[i], f"failed: {type(e).__name__}: {e}", e) from e
 
