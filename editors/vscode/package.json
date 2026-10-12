@@ -1,0 +1,140 @@
+{
+  "name": "wiz-vscode",
+  "displayName": "wiz job files",
+  "description": "Language support for wiz job files (*.job): highlighting, and diagnostics, completion and hover from `wiz lsp`.",
+  "version": "0.1.0",
+  "publisher": "wiz",
+  "license": "UNLICENSED",
+  "private": true,
+  "engines": {
+    "vscode": "^1.91.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "wizjob",
+        "aliases": [
+          "wiz job",
+          "wizjob"
+        ],
+        "extensions": [
+          ".job"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "wizjob",
+        "scopeName": "source.wizjob",
+        "path": "./syntaxes/wizjob.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "wiz.dryRun",
+        "title": "Dry run job",
+        "category": "wiz",
+        "icon": "$(checklist)"
+      },
+      {
+        "command": "wiz.run",
+        "title": "Run job",
+        "category": "wiz",
+        "icon": "$(play)"
+      },
+      {
+        "command": "wiz.restartServer",
+        "title": "Restart language server",
+        "category": "wiz"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "wiz.dryRun",
+          "when": "editorLangId == wizjob",
+          "group": "navigation@1"
+        },
+        {
+          "command": "wiz.run",
+          "when": "editorLangId == wizjob",
+          "group": "navigation@2"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "wiz.dryRun",
+          "when": "editorLangId == wizjob",
+          "group": "wiz@1"
+        },
+        {
+          "command": "wiz.run",
+          "when": "editorLangId == wizjob",
+          "group": "wiz@2"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "wiz.dryRun",
+          "when": "editorLangId == wizjob"
+        },
+        {
+          "command": "wiz.run",
+          "when": "editorLangId == wizjob"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "wiz",
+      "properties": {
+        "wiz.serverCommand": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "wiz",
+            "lsp"
+          ],
+          "markdownDescription": "Command that starts the wiz language server; the Run commands use the same `wiz` (this command without its trailing `lsp`). If VS Code does not see your virtual environment, give the full path, e.g. `[\"~/.venvs/wiz/bin/wiz\", \"lsp\"]`. `~`, `${userHome}` and `${workspaceFolder}` are expanded. Needs `pip install 'wiz[lsp]'`."
+        },
+        "wiz.trace.server": {
+          "type": "string",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
+          "default": "off",
+          "description": "Log the messages between VS Code and the wiz language server (output channel \"wiz\")."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "esbuild src/extension.ts src/smoke.ts --bundle --platform=node --target=node18 --format=cjs --external:vscode --outdir=dist --sourcemap",
+    "typecheck": "tsc --noEmit",
+    "package": "npm run typecheck && npm run build -- --minify && vsce package --no-dependencies --skip-license --allow-missing-repository",
+    "smoke": "npm run build && node dist/smoke.js"
+  },
+  "dependencies": {
+    "vscode-languageclient": "10.1.2"
+  },
+  "devDependencies": {
+    "@types/node": "^18.19.0",
+    "@types/vscode": "1.91.0",
+    "@vscode/vsce": "2.32.0",
+    "esbuild": "^0.25.12",
+    "typescript": "~5.9.3",
+    "vscode-languageserver-protocol": "3.18.4"
+  },
+  "overrides": {
+    "cheerio": "1.0.0"
+  },
+  "//": "@vscode/vsce is pinned to 2.32 and cheerio (a vsce dependency) to 1.0.0 so that packaging runs on Node 18; newer releases need Node 20+."
+}

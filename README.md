@@ -313,6 +313,9 @@ bad value, the key for an unknown key, the module name for a module-level proble
 `wiz lsp` is a language server for job files (language id `wizjob`, files `*.job`),
 speaking LSP over stdio. It needs the `lsp` extra: `pip install 'wiz[lsp]'`.
 
+For VS Code there is a small extension in [editors/vscode](editors/vscode/README.md)
+(highlighting, the language server, Run / Dry run commands).
+
 * Diagnostics as you type (300 ms after the last change): every syntax and
   parameter error, the first validation error, and warnings such as a selection
   that matches no traces or attributes an SU output cannot hold. Validation is

@@ -1,0 +1,7 @@
+src/**
+node_modules/**
+dist/smoke.js
+**/*.map
+tsconfig.json
+.gitignore
+*.vsix

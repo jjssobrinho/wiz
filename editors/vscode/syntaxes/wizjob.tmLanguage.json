@@ -1,0 +1,175 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "wiz job",
+  "scopeName": "source.wizjob",
+  "fileTypes": [
+    "job"
+  ],
+  "patterns": [
+    {
+      "include": "#comment"
+    },
+    {
+      "include": "#module"
+    },
+    {
+      "include": "#line-body"
+    }
+  ],
+  "repository": {
+    "comment": {
+      "match": "#.*$",
+      "name": "comment.line.number-sign.wizjob"
+    },
+    "module": {
+      "comment": "A module (and its action) at column 1; an action is a second word not followed by '='.",
+      "match": "^([A-Za-z_][A-Za-z0-9_]*)(?:[ \\t]+([A-Za-z_][A-Za-z0-9_]*)(?![A-Za-z0-9_=]))?",
+      "captures": {
+        "1": {
+          "name": "entity.name.function.module.wizjob"
+        },
+        "2": {
+          "name": "keyword.other.action.wizjob"
+        }
+      }
+    },
+    "line-body": {
+      "patterns": [
+        {
+          "include": "#comment"
+        },
+        {
+          "include": "#key"
+        },
+        {
+          "include": "#string"
+        },
+        {
+          "include": "#value"
+        },
+        {
+          "include": "#continuation"
+        }
+      ]
+    },
+    "key": {
+      "match": "\\b([A-Za-z_][A-Za-z0-9_]*)(=)",
+      "captures": {
+        "1": {
+          "name": "variable.parameter.key.wizjob"
+        },
+        "2": {
+          "name": "keyword.operator.assignment.wizjob"
+        }
+      }
+    },
+    "string": {
+      "begin": "\"",
+      "end": "\"|$",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.begin.wizjob"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.end.wizjob"
+        }
+      },
+      "name": "string.quoted.double.wizjob",
+      "patterns": [
+        {
+          "match": "\\\\[\"\\\\]",
+          "name": "constant.character.escape.wizjob"
+        },
+        {
+          "match": "\\*\\*|[-+*/%<>]=?|==|!=",
+          "name": "keyword.operator.arithmetic.wizjob"
+        },
+        {
+          "include": "#value"
+        }
+      ]
+    },
+    "value": {
+      "patterns": [
+        {
+          "include": "#variable"
+        },
+        {
+          "include": "#function"
+        },
+        {
+          "include": "#vector"
+        },
+        {
+          "include": "#number"
+        },
+        {
+          "include": "#language-constant"
+        },
+        {
+          "match": "\\*\\*|[-+*%<>]=?|==|!=",
+          "name": "keyword.operator.arithmetic.wizjob",
+          "comment": "no '/' outside quotes: there it is mostly a path separator"
+        },
+        {
+          "match": "[,;]",
+          "name": "punctuation.separator.wizjob"
+        }
+      ]
+    },
+    "variable": {
+      "patterns": [
+        {
+          "match": "\\$\\$",
+          "name": "constant.character.escape.dollar.wizjob"
+        },
+        {
+          "match": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}",
+          "name": "variable.other.env.wizjob"
+        },
+        {
+          "match": "\\$[A-Za-z_][A-Za-z0-9_]*",
+          "name": "variable.other.env.wizjob"
+        }
+      ]
+    },
+    "function": {
+      "patterns": [
+        {
+          "match": "\\b(list|range|vec|sqrt|abs|exp|log|sin|cos|tan|floor|ceil|round|arctan2|minimum|maximum|where)\\s*(?=\\()",
+          "captures": {
+            "1": {
+              "name": "support.function.builtin.wizjob"
+            }
+          }
+        },
+        {
+          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()",
+          "captures": {
+            "1": {
+              "name": "entity.name.function.call.wizjob"
+            }
+          }
+        }
+      ]
+    },
+    "vector": {
+      "match": "\\b[A-Z][A-Z0-9_]*\\b",
+      "name": "variable.other.constant.vector.wizjob"
+    },
+    "number": {
+      "match": "(?<![A-Za-z0-9_.])[-+]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?\\b",
+      "name": "constant.numeric.wizjob"
+    },
+    "language-constant": {
+      "match": "\\b(none|true|false|yes|no|on|off)\\b(?![(=])",
+      "name": "constant.language.wizjob"
+    },
+    "continuation": {
+      "match": "\\\\(?=\\s*(#.*)?$)",
+      "name": "punctuation.separator.continuation.line.wizjob"
+    }
+  }
+}

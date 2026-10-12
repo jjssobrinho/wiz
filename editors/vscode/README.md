@@ -1,0 +1,112 @@
+# wiz job files for VS Code
+
+A thin VS Code extension for wiz job files (`*.job`, language id `wizjob`):
+
+* syntax highlighting: comments, module names and actions, `key=`, quoted
+  strings, numbers, `$VARS`, upper-case vector names, function calls
+  (`list`, `range`, `vec`, `sqrt`, ...);
+* diagnostics, completion and hover from the wiz language server (`wiz lsp`):
+  all language logic lives in the Python server, the extension only starts it;
+* commands **wiz: Dry run job** and **wiz: Run job** (also in the editor title
+  bar and context menu) that run `wiz run [--dry-run] <file>` in an integrated
+  terminal from the job's folder; **wiz: Restart language server**;
+* a status bar item showing the server state (starting, running, stopped);
+  click it for the server's output.
+
+## Requirements
+
+The language server comes with wiz's `lsp` extra:
+
+```bash
+pip install 'wiz[lsp]'          # or, in a checkout: pip install -e '.[lsp]'
+wiz lsp --help                  # check that it is installed
+```
+
+## Build and install
+
+Needs Node.js 18 or later (packaging uses `@vscode/vsce` 2.32, the last
+release that runs on Node 18).
+
+```bash
+cd editors/vscode
+npm install
+npm run package                 # -> wiz-vscode-0.1.0.vsix
+code --install-extension wiz-vscode-0.1.0.vsix
+```
+
+## Settings
+
+| setting | default | |
+|---|---|---|
+| `wiz.serverCommand` | `["wiz", "lsp"]` | command that starts the server; the Run commands use the same `wiz` (without the trailing `lsp`) |
+| `wiz.trace.server` | `off` | log LSP messages to the "wiz" output channel (`messages`, `verbose`) |
+
+VS Code finds `wiz` on the `PATH` it was started with. If wiz lives in a virtual
+environment VS Code does not see (the usual case when it is not activated in the
+shell that launched VS Code), give the full path:
+
+```json
+"wiz.serverCommand": ["~/.venvs/wiz/bin/wiz", "lsp"]
+```
+
+`~`, `${userHome}` and `${workspaceFolder}` are expanded. Changing the setting
+restarts the server. If the server cannot start, an error offers to open this
+setting.
+
+## WSL (Remote - WSL)
+
+The server must run where the job files and datasets are, i.e. inside WSL:
+
+* open the folder with **WSL: Open Folder in WSL** (or `code .` from a WSL shell);
+* install the extension *in WSL*: from a WSL shell run
+  `code --install-extension wiz-vscode-0.1.0.vsix`, or in the Extensions view
+  pick **Install in WSL: ...** for an extension installed locally;
+* `wiz.serverCommand` is a Linux path (e.g. `~/.venvs/wiz/bin/wiz`); set it in
+  the **Remote [WSL]** settings tab so it does not apply to Windows windows;
+* the Run commands open a terminal in WSL, in the job's folder.
+
+## Smoke test
+
+Without CI or a VS Code window, check that the server starts the way the
+extension starts it, publishes a diagnostic and answers a completion:
+
+```bash
+npm run smoke                                   # `wiz lsp` from PATH
+npm run smoke -- --server ~/.venvs/wiz/bin/wiz  # a given wiz
+WIZ_SERVER_COMMAND='["python", "-m", "wiz.cli", "lsp"]' npm run smoke
+```
+
+It prints `PASS`/`FAIL` per check and exits 1 on failure. It speaks LSP through
+`vscode-languageserver-protocol`, the protocol layer under
+`vscode-languageclient` (which itself only runs inside VS Code).
+
+## Other editors
+
+Any LSP client can run `wiz lsp` over stdio. Neovim with
+[nvim-lspconfig](https://github.com/neovim/nvim-lspconfig):
+
+```lua
+vim.filetype.add({ extension = { job = "wizjob" } })
+
+local configs = require("lspconfig.configs")
+if not configs.wiz then
+  configs.wiz = {
+    default_config = {
+      cmd = { vim.fn.expand("~/.venvs/wiz/bin/wiz"), "lsp" },
+      filetypes = { "wizjob" },
+      root_dir = function(fname) return vim.fs.dirname(fname) end,
+      single_file_support = true,
+    },
+  }
+end
+require("lspconfig").wiz.setup({})
+```
+
+See also the main README, *Editor support*, for a plain `vim.lsp.start` and a
+Helix configuration.
+
+## Development
+
+`npm run typecheck` (tsc), `npm run build` (esbuild bundles `src/` into `dist/`).
+`src/server.ts` holds the command handling shared by the extension and the smoke
+test; `src/extension.ts` is the VS Code side.
