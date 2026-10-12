@@ -399,6 +399,26 @@ def test_unass_attributes_rejected(fakes, tmp_path):
         Flow([In(file=str(src)), adapter("sufake_scale")]).validate()
 
 
+def test_unass_check_on_su_input_needs_header_values(fakes, tmp_path):
+    """Static validation of an SU input lists every SU field (unass0/unass1
+    included) without reading header values, so it must not report a clash;
+    full validation sees the real attributes."""
+    from wiz.su import wiz2su
+    for name, unass in (("clean", np.zeros(2, np.int32)), ("used", np.array([1, 2], np.int32))):
+        src = tmp_path / f"{name}.wiz"
+        with wiz.DatasetWriter(src, nt=4, dt=4.0, t0=0.0) as w:
+            w.append(np.zeros((2, 4), np.float32), {"cdp": np.array([1, 1], np.int32),
+                                                    "unass1": unass})
+        wiz2su(src, tmp_path / f"{name}.su")
+        flow = Flow([In(file=str(tmp_path / f"{name}.su")), adapter("sufake_scale")])
+        assert "unass1" in flow.validate(static=True)[0].attributes
+        if name == "clean":
+            flow.validate()                     # all-zero unass1 is not an attribute
+        else:
+            with pytest.raises(WizError, match="unass1, which SU programs run by wiz use"):
+                flow.validate()
+
+
 def test_header_write_back_limited_to_declared_fields(fakes, tmp_path):
     src = tmp_path / "in.wiz"
     ds_in, _ = make_data(src)

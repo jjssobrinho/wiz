@@ -141,8 +141,10 @@ class AdapterModule(Module):
             self.dt_us = su_dt_us(info.nt, info.dt)
         except WizError as e:
             raise WizError(f"{self.program} is an SU program: {e}") from None
+        # Static validation of an SU input lists every SU field (its header values
+        # are not read), so unass0/unass1 may be there only in name: check for real.
         clash = [n for n in WIZ_ID_FIELDS if n in info.attributes]
-        if clash:
+        if clash and not self.static:
             raise WizError(f"the stream has attribute(s) {', '.join(clash)}, which SU "
                            f"programs run by wiz use to carry wiz_id; rename them first")
         bad = [f for f in self.written if f not in SU_KEYS or f in NOT_WRITABLE]
