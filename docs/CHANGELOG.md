@@ -31,6 +31,13 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
   units `m/s`. `$WIZ_ADAPTER_PATH` is searched before the built-in descriptors, so
   it can override them.
 - `Param(choices=...)` on list types checks each item.
+- Built-in Madagascar adapters (`src/wiz/adapters/rsf/`, gather mode, 1:1):
+  sfbandpass, sffxdecon, sfagc (axis 2: trace) and sfmutter (axis 2: offset,
+  run with `half=n`). Each was checked against rsf.doc and the source, and is
+  tested to match the program run directly on .rsf files.
+- `wiz adapter draft-rsf PROGRAM`: drafts a descriptor from Madagascar's Python
+  self-doc (rsf.doc), with units guessed for review (`review: true`).
+- Descriptors: `fixed_args` (always passed, not exposed as parameters).
 
 ### Datasets
 - The `wiz run` history entry written by `out` records `log`: the absolute path of

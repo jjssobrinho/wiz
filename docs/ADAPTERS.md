@@ -8,7 +8,7 @@ modules`, `wiz run --dry-run` and editors treat adapters like built-in modules.
 ## Where descriptors come from
 
 * every directory in `$WIZ_ADAPTER_PATH` (separated by `:`), searched first
-* the built-in `src/wiz/adapters/su/*.yaml` (and `madagascar/`, empty so far)
+* the built-in `src/wiz/adapters/su/*.yaml` and `src/wiz/adapters/rsf/*.yaml` (Madagascar)
 
 The first descriptor of a program wins, so a local descriptor overrides a built-in
 one. A draft (`review: true`) never registers and never shadows another descriptor.
@@ -35,13 +35,40 @@ Each descriptor's header comment lists the parameters left out (temporary
 directories, files of binary values, `dt`, sustack's `repeat`) and why. The
 values were checked against `sudoc` and the SU source.
 
+## Built-in Madagascar adapters
+
+All run in gather mode, 1:1.
+
+| module | axis 2 | notes |
+|--------|--------|-------|
+| `sfbandpass` | trace | `flo`, `fhi` in Hz |
+| `sffxdecon` | trace | `taper`, `twlen` in ms; `n2w`, `lenf` in traces |
+| `sfagc` | trace | `rect1` in samples, `rect2` in traces (`rect2>1` smooths across traces) |
+| `sfmutter` | offset (tolerance 0.5 m) | `tp`, `t0` in ms; `v0` in m/s (no default: Madagascar's 1.45 is km/s); `slope0`, `slopep` in ms per m; always run with `half=n` |
+
 ## Drafting a descriptor
 
 ```bash
 wiz adapter draft-su sukill [-o sukill.yaml] [--force]
+wiz adapter draft-rsf sfdip [-o sfdip.yaml] [--force]
 ```
 
-This reads the program's self-doc, from `sudoc` or else from the program run with a
+`draft-rsf` reads Madagascar's Python self-documentation (`rsf.doc.progs`, under
+`$RSFROOT/lib/python3*/site-packages`) in a separate Python process. It writes every
+parameter with its type, default and range. Bools become true/false, an
+enumerated range becomes `choices`, and `name#` becomes `name1` (time) and `name2`
+(traces). Defaults that are expressions (e.g. `1./(2*dt)`) are left out, and file
+parameters are commented out. Units are guessed from the descriptions and marked
+`# TODO: confirm`:
+* Hz for frequencies;
+* s for times, tapers and window lengths;
+* m/s for velocities, whose km/s defaults are dropped;
+* s for slopes (ms per m in wiz);
+* m for offsets and distances.
+
+The draft uses `axis2: trace` with a TODO to use an attribute if the program reads o2/d2.
+
+`draft-su` reads the program's self-doc, from `sudoc` or else from the program run with a
 terminal as stdin. It writes a draft with every parameter it finds. Type, default,
 units (`s`, `Hz`) and `kind: su_key` are guessed, the original self-doc line is a
 comment above each parameter, and guesses to check are marked `# TODO`. The
@@ -72,6 +99,9 @@ its choices are the SU keys) and `table`. Top-level `review: true` marks a draft
 A `$param` in `headers_read`/`headers_written` names the header(s) a `str` or
 `strs` parameter holds (`sushw key=fldr,ep` writes both).
 
+* **`fixed_args`** (top level): `key=value` arguments always passed to the
+  program and not exposed as parameters. For example, `sfmutter` gets `half=n`
+  because wiz sends full offsets.
 * **Tables.** Parameters with the same `table:` name are the columns of a table,
   given one row per line in a job file (the module line is the first row). On the
   command line they are written row by row, e.g. `sunmo`:

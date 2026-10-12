@@ -10,6 +10,8 @@
                 "description": "executable name (looked up on PATH, then $CWPROOT/bin or $RSFROOT/bin); also the module name"},
     "package": {"enum": ["su", "madagascar"]},
     "help": {"type": "string"},
+    "fixed_args": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*=.*$"},
+                   "description": "key=value arguments always given to the program, not exposed as parameters (e.g. sfmutter half=n)"},
     "review": {"type": "boolean",
                "description": "a draft (wiz adapter draft-su): never registered until the flag is removed"},
     "mode": {"enum": ["stream", "gather"],

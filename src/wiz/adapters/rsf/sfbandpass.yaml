@@ -1,0 +1,16 @@
+# Checked against rsf.doc (sfbandpass) and system/generic/Mbandpass.c:
+# flo/fhi are in Hz (the source multiplies them by d1 in seconds). Trace by trace,
+# so axis 2 is the trace index.
+program: sfbandpass
+package: madagascar
+help: Butterworth bandpass filter (zero phase, or minimum phase with phase=true).
+mode: gather
+trace_behavior: "1:1"
+axis2: trace
+params:
+  - {name: flo, type: float, units: Hz, help: "low frequency of the band (default: 0)"}
+  - {name: fhi, type: float, units: Hz, help: "high frequency of the band (default: Nyquist)"}
+  - {name: phase, type: bool, default: false, help: "true: minimum phase; false: zero phase"}
+  - {name: nplo, type: int, default: 6, help: number of poles for the low cutoff}
+  - {name: nphi, type: int, default: 6, help: number of poles for the high cutoff}
+  - {name: verb, type: bool, default: false, help: verbosity flag}

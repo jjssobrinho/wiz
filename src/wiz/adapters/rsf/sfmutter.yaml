@@ -1,0 +1,23 @@
+# Checked against rsf.doc (sfmutter) and system/generic/Mmutter.c. Axis 2 is the
+# offset (x = o2 + i*d2), so gathers need regular offsets. wiz sends full offset:
+# half=n is always passed (the program's default half=y doubles x). Velocities
+# are in m/s (Madagascar's default v0=1.45 assumes km/s, so v0 has no default
+# here); slopes are times per metre. Left out: offset= (an auxiliary file).
+program: sfmutter
+package: madagascar
+help: "Smooth mute: zero for t < t0 + |x-x0|*slope0, one for t > t0 + tp + |x-x0|*slopep (x = offset; reversed with inner=true)."
+mode: gather
+trace_behavior: "1:1"
+axis2: {attribute: offset, tolerance: 0.5}
+fixed_args: [half=n]
+params:
+  - {name: tp, type: float, units: s, default: 0.15, help: length of the taper from zero to one}
+  - {name: t0, type: float, units: s, default: 0.0, help: starting time}
+  - {name: v0, type: float, units: m/s, help: "velocity (slope0 = 1/v0); Madagascar's default 1.45 is in km/s"}
+  - {name: slope0, type: float, units: s, help: "slope of the start of the mute, time per metre (default: 1/v0)"}
+  - {name: slopep, type: float, units: s, help: "slope of the end of the mute, time per metre (default: slope0)"}
+  - {name: x0, type: float, units: m, default: 0.0, help: starting offset}
+  - {name: abs, type: bool, default: true, help: "use |x-x0|"}
+  - {name: inner, type: bool, default: false, help: inner mute}
+  - {name: hyper, type: bool, default: false, help: hyperbolic mute}
+  - {name: nan, type: bool, default: false, help: put NaNs instead of zeros in the muted zone}

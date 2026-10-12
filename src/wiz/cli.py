@@ -262,6 +262,15 @@ def _adapter_draft_su(args) -> None:
           f"the self-doc and the source, then remove `review: true`; see docs/ADAPTERS.md.")
 
 
+def _adapter_draft_rsf(args) -> None:
+    from .adapters.draft import write_rsf_draft
+
+    path = write_rsf_draft(args.program, args.output, force=args.force)
+    print(f"{path}: draft descriptor for {args.program} (review: true). Confirm the units "
+          f"and axis2 against the self-doc and the source, then remove `review: true`; "
+          f"see docs/ADAPTERS.md.")
+
+
 def _lsp(args) -> None:
     try:
         from .lsp.server import main as serve
@@ -413,6 +422,12 @@ def main(argv=None) -> int:
     a.add_argument("-o", "--output", help="output file (default: PROGRAM.yaml)")
     a.add_argument("--force", action="store_true", help="replace an existing output file")
     a.set_defaults(func=_adapter_draft_su)
+    a = asub.add_parser("draft-rsf", help="draft a descriptor from a Madagascar program's "
+                                          "self-doc (marked review: true)")
+    a.add_argument("program")
+    a.add_argument("-o", "--output", help="output file (default: PROGRAM.yaml)")
+    a.add_argument("--force", action="store_true", help="replace an existing output file")
+    a.set_defaults(func=_adapter_draft_rsf)
 
     s = sub.add_parser("lsp", help="language server for job files (stdio; pip install wiz[lsp])")
     s.add_argument("--stdio", action="store_true",

@@ -20,7 +20,7 @@ wiz = "wiz.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-"wiz.adapters" = ["su/*.yaml", "madagascar/*.yaml"]
+"wiz.adapters" = ["su/*.yaml", "rsf/*.yaml"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

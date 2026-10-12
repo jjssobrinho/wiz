@@ -27,7 +27,7 @@ WIZ_ID_FIELDS = ("unass0", "unass1")    # carry wiz_id through SU programs
 NOT_WRITABLE = frozenset(DATASET_FIELDS) | set(WIZ_ID_FIELDS)
 
 _TOP_KEYS = {"program", "package", "help", "mode", "trace_behavior", "params",
-             "headers_read", "headers_written", "axis2", "review"}
+             "headers_read", "headers_written", "axis2", "review", "fixed_args"}
 _REQUIRED_TOP = ("program", "package", "help", "mode", "trace_behavior")
 _PARAM_KEYS = {"name", "type", "default", "required", "choices", "units", "help", "kind",
                "table"}
@@ -85,7 +85,8 @@ class Descriptor:
     headers_read: tuple[str, ...] = ()
     headers_written: tuple[str, ...] = ()
     axis2: Axis2 = field(default_factory=Axis2)
-    review: bool = False        # a draft (wiz adapter draft-su): never registered
+    review: bool = False        # a draft (wiz adapter draft-su/-rsf): never registered
+    fixed_args: tuple[str, ...] = ()    # always on the command line, e.g. half=n
     path: str | None = None
 
     def spec(self, name: str) -> ParamSpec | None:
@@ -167,6 +168,16 @@ def parse_descriptor(data, where: str = "descriptor") -> Descriptor:
                 fail(f"{key}: {f!r} cannot be written back (it is managed by wiz)")
         return tuple(items)
 
+    fixed = data.get("fixed_args") or []
+    if not isinstance(fixed, list):
+        fail("fixed_args must be a list of key=value strings")
+    for a in fixed:
+        key, eq, _ = str(a).partition("=") if isinstance(a, str) else ("", "", "")
+        if not eq or not key.isidentifier():
+            fail(f"fixed_args: {a!r} is not a key=value string")
+        if key in by_name:
+            fail(f"fixed_args: {key!r} is also a parameter; use one or the other")
+
     headers_read = fields("headers_read")
     headers_written = fields("headers_written")
 
@@ -186,7 +197,7 @@ def parse_descriptor(data, where: str = "descriptor") -> Descriptor:
                       mode=data["mode"], trace_behavior=data["trace_behavior"],
                       params=params, headers_read=headers_read,
                       headers_written=headers_written, axis2=axis2,
-                      review=data.get("review", False), path=where)
+                      review=data.get("review", False), fixed_args=tuple(fixed), path=where)
 
 
 def _param(p, i: int, fail) -> ParamSpec:

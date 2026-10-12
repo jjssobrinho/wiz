@@ -32,6 +32,7 @@ wiz modules [NAME] [--markdown]         # list modules, describe one (JSON), or 
 wiz modules --json                      # every module's descriptor (docs/descriptor.schema.json)
 wiz modules --all                       # ... plus adapters whose program is not installed
 wiz adapter draft-su sukill             # draft an adapter descriptor from an SU self-doc
+wiz adapter draft-rsf sfdip             # ... from Madagascar's Python self-doc
 wiz lsp                                 # language server for job files (see Editor support)
 
 # headers only: nothing below reads or rewrites traces
@@ -365,9 +366,10 @@ language-servers = ["wiz"]
 
 SU and Madagascar programs run as modules through adapters: one YAML descriptor
 per program, registered when the program is installed. wiz ships descriptors for
-`sugain`, `sufilter`, `sumute`, `sunmo`, `sufxdecon`, `sudipfilt`, `sushw` and
-`sustack`; more can be added through `$WIZ_ADAPTER_PATH`, and `wiz adapter draft-su`
-drafts one from an SU self-doc. See [docs/ADAPTERS.md](docs/ADAPTERS.md).
+`sugain`, `sufilter`, `sumute`, `sunmo`, `sufxdecon`, `sudipfilt`, `sushw`,
+`sustack`, `sfbandpass`, `sffxdecon`, `sfmutter` and `sfagc`. More can be added
+through `$WIZ_ADAPTER_PATH`; `wiz adapter draft-su` and `draft-rsf` draft one from a
+program's self-doc. See [docs/ADAPTERS.md](docs/ADAPTERS.md).
 
 ## Writing a plugin
 

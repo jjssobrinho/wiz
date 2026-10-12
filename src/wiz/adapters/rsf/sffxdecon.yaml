@@ -1,0 +1,17 @@
+# Checked against rsf.doc (sffxdecon) and user/chenyk/Mfxdecon.c: taper and
+# twlen are times in seconds of axis 1; n2w and lenf count traces, so axis 2 is
+# the trace index.
+program: sffxdecon
+package: madagascar
+help: Random noise attenuation by f-x deconvolution, per gather.
+mode: gather
+trace_behavior: "1:1"
+axis2: trace
+params:
+  - {name: taper, type: float, units: s, default: 0.1, help: length of the taper between time windows}
+  - {name: fmin, type: float, units: Hz, default: 1.0, help: minimum frequency to process}
+  - {name: fmax, type: float, units: Hz, help: "maximum frequency to process (default: Nyquist)"}
+  - {name: twlen, type: float, units: s, help: "time window length (default: the whole trace)"}
+  - {name: n2w, type: int, default: 10, help: number of traces in a window}
+  - {name: lenf, type: int, default: 4, help: number of traces of the filter}
+  - {name: verb, type: bool, default: false, help: advisory messages}

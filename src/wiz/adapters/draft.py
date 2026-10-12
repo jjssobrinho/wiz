@@ -1,4 +1,8 @@
-"""`wiz adapter draft-su PROGRAM`: a first descriptor drafted from an SU self-doc.
+"""`wiz adapter draft-su|draft-rsf PROGRAM`: a first descriptor from a self-doc.
+
+Madagascar drafts come from its Python self-documentation (rsf.doc.progs, filled
+by `import rsf.prog`), read in a separate Python process; see rsf_selfdoc().
+SU drafts:
 
 The self-doc comes from `sudoc PROGRAM`, or else from running the program with
 no arguments and a terminal as stdin (SU prints its self-doc only then; with a
@@ -15,6 +19,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from datetime import date
 from pathlib import Path
 
@@ -243,18 +248,26 @@ def _raise(msg):
 
 
 def _flow(entry: dict) -> str:
-    order = ["name", "type", "kind", "units", "default", "help"]
+    order = ["name", "type", "kind", "units", "default", "choices", "help"]
     parts = [f"{k}: {json.dumps(entry[k])}" for k in order if k in entry]
     return "{" + ", ".join(parts) + "}"
 
 
 def write_draft(program: str, out=None, force: bool = False) -> Path:
     """Draft a descriptor for an SU program and write it atomically."""
+    path = _out_path(program, out, force)
+    doc, source = selfdoc(program)
+    return _write(path, draft_text(program, doc, source))
+
+
+def _out_path(program: str, out, force: bool) -> Path:
     path = Path(out) if out is not None else Path(f"{program}.yaml")
     if path.exists() and not force:
         raise WizError(f"{path} already exists (use --force to replace it)")
-    doc, source = selfdoc(program)
-    text = draft_text(program, doc, source)
+    return path
+
+
+def _write(path: Path, text: str) -> Path:
     tmp = path.with_name(f".{path.name}.tmp")
     try:
         tmp.write_text(text)
@@ -263,3 +276,198 @@ def write_draft(program: str, out=None, force: bool = False) -> Path:
         tmp.unlink(missing_ok=True)
         raise
     return path
+
+
+# ----------------------------------------------------------------------------
+# Madagascar: `wiz adapter draft-rsf PROGRAM`
+# ----------------------------------------------------------------------------
+# Runs in a separate Python process with Madagascar's package on its path, so
+# its modules never load into wiz: prints the program's rsf.doc entry as JSON.
+_RSF_SCRIPT = r"""
+import json, sys
+import rsf.prog, rsf.doc
+p = rsf.doc.progs.get(sys.argv[1])
+if p is None:
+    print("\n" + json.dumps(None))
+    sys.exit(0)
+pars = []
+for k, v in p.pars.items():
+    d = v.default[1:] if v.default.startswith("=") else v.default
+    pars.append({"name": k, "type": v.type.strip(), "default": d,
+                 "range": v.range.strip(), "desc": v.desc.strip()})
+print("\n" + json.dumps({"name": p.name, "desc": (p.desc or "").strip(),
+                          "snps": (p.snps or "").strip(), "file": p.file or "",
+                          "pars": pars}))
+"""
+_RSF_TYPES = {"int": "int", "float": "float", "bool": "bool", "string": "str",
+              "ints": "ints", "floats": "floats", "strings": "strs"}
+_UNIT_GUESSES = [   # (pattern on name + description, units, why)
+    (re.compile(r"\bhz\b|frequenc", re.I), "Hz", "frequency"),
+    (re.compile(r"velocit", re.I), "m/s",
+     "a velocity (Madagascar defaults often assume km/s; wiz axes are m and s)"),
+    (re.compile(r"slope", re.I), "s",
+     "a slope in time per axis-2 unit (s per m; ms per m in wiz)"),
+    (re.compile(r"\btime\b|\btaper\b|window length|\bt0\b", re.I), "s",
+     "a time in seconds of axis 1"),
+    (re.compile(r"offset|\bspace\b|distance", re.I), "m", "a distance along axis 2"),
+]
+
+
+def rsf_selfdoc(program: str, timeout: float = 60.0) -> dict:
+    """Madagascar's self-doc of a program (rsf.doc.progs), as a dict."""
+    root = os.environ.get("RSFROOT")
+    if not root:
+        exe = shutil.which(program)
+        if exe is None:
+            raise WizError(f"RSFROOT is not set and {program} is not on PATH: cannot find "
+                           f"Madagascar's Python self-documentation")
+        root = str(Path(exe).resolve().parent.parent)
+    sites = sorted(Path(root).glob("lib/python3*/site-packages"))
+    sites = [p for p in sites if (p / "rsf" / "doc.py").exists()]
+    if not sites:
+        raise WizError(f"no Madagascar Python package (lib/python3*/site-packages/rsf/doc.py) "
+                       f"under {root}")
+    site = sites[-1]
+    version = site.parent.name                      # e.g. python3.12
+    python = shutil.which(version) or sys.executable
+    env = {**os.environ, "PYTHONPATH": str(site)}
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as cwd:      # nothing imported from the cwd
+        try:
+            r = subprocess.run([python, "-c", _RSF_SCRIPT, program], capture_output=True,
+                               text=True, env=env, cwd=cwd, timeout=timeout)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise WizError(f"cannot read Madagascar's self-doc with {python}: {e}") from None
+    if r.returncode != 0:
+        tail = "\n".join(r.stderr.strip().splitlines()[-5:])
+        raise WizError(f"reading Madagascar's self-doc ({site}) with {python} failed:\n{tail}")
+    doc = json.loads(r.stdout.strip().splitlines()[-1])
+    if doc is None:
+        raise WizError(f"Madagascar's self-doc ({site}) has no program {program!r}")
+    doc["source"] = f"rsf.doc in {site}"
+    return doc
+
+
+def _rsf_default(d: str, type_: str):
+    """(value or None, problem or None) for a self-doc default."""
+    d = d.strip()
+    if d == "":
+        return None, None
+    if type_ == "bool":
+        if d in ("y", "n", "true", "false", "1", "0"):
+            return d in ("y", "true", "1"), None
+        return None, f"self-doc default {d!r}"
+    if type_ == "str":
+        return d.strip('"'), None
+    items = d.strip("()").split(",") if type_ in ("ints", "floats", "strs") else [d]
+    out = []
+    for x in items:
+        x = x.strip()
+        try:
+            out.append(int(x) if type_ in ("int", "ints") else float(x)
+                       if type_ in ("float", "floats") else x)
+        except ValueError:
+            return None, f"self-doc default {d!r} is an expression"
+    return (out if type_ in ("ints", "floats", "strs") else out[0]), None
+
+
+def _rsf_param(par: dict, axis: int | None = None) -> tuple[dict | None, list[str]]:
+    """A descriptor parameter (or None) and TODO notes for one rsf.doc parameter."""
+    todo: list[str] = []
+    name, rtype, desc = par["name"], par["type"], par["desc"]
+    raw_default = par["default"]
+    if axis is not None:                    # rect# -> rect1, rect2; default (125,1,1,...)
+        name = name.rstrip("#") + str(axis)
+        what = "time samples" if axis == 1 else "traces"
+        desc = re.sub(r"#(-th)?\s+axis", f"axis {axis}", desc)
+        desc = f"{desc} ({what})" if f"axis {axis}" in desc else f"{desc} (axis {axis}: {what})"
+        items = [x.strip() for x in raw_default.strip("()").split(",")]
+        raw_default = items[axis - 1] if len(items) >= axis and items[axis - 1] not in (
+            "", "...") else ""
+    if rtype == "file" or (rtype == "string" and re.search(r"\bfile\b", desc, re.I)):
+        return None, ["auxiliary file: wiz cannot pass files"]
+    type_ = _RSF_TYPES.get(rtype)
+    if type_ is None:
+        return None, [f"unknown self-doc type {rtype!r}"]
+    p: dict = {"name": name, "type": type_}
+    default, problem = _rsf_default(raw_default, type_)
+    if problem:
+        todo.append(f"{problem}: no default set")
+    elif default is not None:
+        p["default"] = default
+    rng = par["range"]
+    if rng and rng != "[y/n]":
+        values = [x.strip() for x in rng.strip("[]").split(",") if x.strip()]
+        if type_ in ("int", "str") and values and all(
+                re.match(r"^[-+]?\d+$", v) if type_ == "int" else re.match(r"^\w+$", v)
+                for v in values):
+            p["choices"] = [int(v) for v in values] if type_ == "int" else values
+        else:
+            desc = f"{desc} (range {rng})"
+    if type_ in ("float", "floats", "int", "ints"):
+        for pattern, units, why in _UNIT_GUESSES:
+            if pattern.search(f"{name} {desc}"):
+                if units == "s" and type_ not in ("float", "floats"):
+                    continue
+                p["units"] = units
+                todo.append(f"confirm units {units}: guessed as {why}")
+                if units == "m/s" and "default" in p:
+                    todo.append(f"self-doc default {p.pop('default')} left out (km/s?)")
+                break
+    p["help"] = re.sub(r"\s+", " ", desc).strip()
+    return p, todo
+
+
+def rsf_draft_text(program: str, doc: dict) -> str:
+    """The YAML text of a draft Madagascar descriptor (checked to load)."""
+    help_ = re.sub(r"\s+", " ", doc["desc"]).strip().rstrip(".") or f"{program} (Madagascar)"
+    lines = [
+        f"# Draft made by `wiz adapter draft-rsf {program}` from {doc['source']} on "
+        f"{date.today().isoformat()}.",
+        f"# Source: {doc['file']}" if doc.get("file") else "# Source: unknown",
+        f"# Synopsis: {doc['snps']}" if doc.get("snps") else "# Synopsis: none",
+        "# Check every parameter (type, default, units) and axis2 against the self-doc",
+        "# and the source, then remove `review: true` (until then it is not registered).",
+        f"program: {program}",
+        "package: madagascar",
+        "review: true",
+        f"help: {json.dumps(help_)}",
+        "mode: gather            # Madagascar programs run once per gather",
+        'trace_behavior: "1:1"   # the output must keep the shape of the input',
+        "axis2: trace            # TODO: {attribute: offset, tolerance: X} if the program "
+        "reads o2/d2",
+        "params:",
+    ]
+    n = 0
+    for par in doc["pars"]:
+        axes = [1, 2] if par["name"].endswith("#") else [None]
+        for axis in axes:
+            entry, todo = _rsf_param(par, axis)
+            shown = f"{par['type']} {par['name']}={par['default']} {par['range']} " \
+                    f"{par['desc']}".strip()
+            lines.append(f"  # {re.sub(r'\\s+', ' ', shown)}")
+            if entry is not None:
+                try:
+                    _param(entry, n, _raise)
+                except DescriptorError as e:
+                    todo.append(f"left out: {e}")
+                    entry = None
+            if todo:
+                lines.append(f"  # TODO: {'; '.join(todo)}")
+            if entry is not None:
+                lines.append("  - " + _flow(entry))
+                n += 1
+    if n == 0:
+        lines[-1] = "params: []"
+    text = "\n".join(lines) + "\n"
+    import yaml
+
+    parse_descriptor(yaml.safe_load(text), f"draft of {program}")   # must load
+    return text
+
+
+def write_rsf_draft(program: str, out=None, force: bool = False) -> Path:
+    """Draft a descriptor for a Madagascar program and write it atomically."""
+    path = _out_path(program, out, force)
+    return _write(path, rsf_draft_text(program, rsf_selfdoc(program)))

@@ -2,7 +2,7 @@
 
 Each program is described by a YAML file (docs/adapter.schema.json, docs/ADAPTERS.md).
 Descriptors are read from every directory in $WIZ_ADAPTER_PATH, then from the
-built-in su/ and madagascar/ directories; the first descriptor of a program wins,
+built-in su/ and rsf/ (Madagascar) directories; the first descriptor of a program wins,
 so a local descriptor overrides a built-in one (a draft never does).
 A program's module is registered only if its executable is found on PATH, or in
 $CWPROOT/bin (SU) or $RSFROOT/bin (Madagascar); the others, and drafts
@@ -26,7 +26,7 @@ __all__ = ["AdapterModule", "Unavailable", "UNAVAILABLE", "load_adapters", "find
            "descriptor_dirs"]
 
 log = logging.getLogger("wiz.adapters")
-BUILTIN_DIRS = [Path(__file__).parent / "su", Path(__file__).parent / "madagascar"]
+BUILTIN_DIRS = [Path(__file__).parent / "su", Path(__file__).parent / "rsf"]
 PATH_VAR = "WIZ_ADAPTER_PATH"
 ROOT_VARS = {"su": "CWPROOT", "madagascar": "RSFROOT"}
 

@@ -1,0 +1,13 @@
+# Checked against rsf.doc (sfagc) and system/generic/Magc.c: rect# is a smoothing
+# radius in samples along each axis; rect2 > 1 smooths across traces, hence
+# gather mode, with axis 2 the trace index. rect3+ left out (a gather is 2-D).
+program: sfagc
+package: madagascar
+help: Automatic gain control by triangle smoothing of the absolute amplitude.
+mode: gather
+trace_behavior: "1:1"
+axis2: trace
+params:
+  - {name: rect1, type: int, default: 125, help: "smoothing radius along time, in samples"}
+  - {name: rect2, type: int, default: 1, help: "smoothing radius across traces, in traces"}
+  - {name: repeat, type: int, default: 1, help: repeat the smoothing this many times}

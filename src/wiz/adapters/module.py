@@ -67,11 +67,12 @@ class AdapterModule(Module):
         return self.descriptor.program
 
     def command(self) -> list[str]:
-        """The program's command line: parameters set in the job only, in
+        """The program's command line: the descriptor's fixed_args, then the
+        parameters set in the job only, in
         descriptor order; a table's columns are written row by row
         (tnmo=.. vnmo=.. tnmo=.. vnmo=..), each row's values once."""
         d = self.descriptor
-        args = [self.executable]
+        args = [self.executable, *d.fixed_args]
         done: set[str] = set()
         for spec in d.params:
             if spec.name in done or spec.name not in self.given:
