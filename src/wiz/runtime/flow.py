@@ -112,7 +112,9 @@ class Flow:
         self.steps = plan(modules) if self.optimize else list(modules)
         for m in self.steps:
             m.static = static           # a fused step passes it on to its parts
-        infos: list[StreamInfo] = []
+        # filled as steps validate, so the streams before a failing step survive
+        # the error (editors use them)
+        self.infos = infos = []
         info: StreamInfo | None = None
         for m in self.steps:
             try:
@@ -130,7 +132,6 @@ class Flow:
                 raise self._error(m, _msg(e), e) from None
             infos.append(out)
             info = out
-        self.infos = infos
         self.stream = info
         return infos
 

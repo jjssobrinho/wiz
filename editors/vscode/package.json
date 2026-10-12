@@ -1,7 +1,7 @@
 {
   "name": "wiz-vscode",
   "displayName": "wiz job files",
-  "description": "Language support for wiz job files (*.job): highlighting, and diagnostics, completion and hover from `wiz lsp`.",
+  "description": "Language support for wiz job files (*.job): highlighting, and diagnostics, completion, hover and semantic highlighting from `wiz lsp`.",
   "version": "0.1.0",
   "publisher": "wiz",
   "license": "UNLICENSED",
@@ -32,6 +32,62 @@
         "language": "wizjob",
         "scopeName": "source.wizjob",
         "path": "./syntaxes/wizjob.tmLanguage.json"
+      }
+    ],
+    "semanticTokenTypes": [
+      {
+        "id": "module",
+        "superType": "function",
+        "description": "A wiz module name."
+      },
+      {
+        "id": "action",
+        "superType": "keyword",
+        "description": "A module action (attributes add, traces compute, ...)."
+      },
+      {
+        "id": "vector",
+        "superType": "variable",
+        "description": "A vector name (TRACE, MODEL, ...)."
+      },
+      {
+        "id": "attribute",
+        "superType": "property",
+        "description": "An attribute (trace header) name."
+      }
+    ],
+    "semanticTokenModifiers": [
+      {
+        "id": "dropped",
+        "description": "A vector removed from the stream (drop=, traces delete), or a reference to one."
+      }
+    ],
+    "semanticTokenScopes": [
+      {
+        "language": "wizjob",
+        "scopes": {
+          "module": [
+            "entity.name.function.module.wizjob"
+          ],
+          "action": [
+            "keyword.other.action.wizjob"
+          ],
+          "parameter": [
+            "variable.parameter.key.wizjob"
+          ],
+          "vector": [
+            "variable.other.constant.vector.wizjob"
+          ],
+          "attribute": [
+            "variable.other.property.wizjob"
+          ],
+          "function": [
+            "support.function.builtin.wizjob"
+          ],
+          "macro": [
+            "variable.other.env.wizjob"
+          ]
+        }
       }
     ],
     "commands": [
@@ -119,6 +175,18 @@
           ],
           "default": "off",
           "description": "Log the messages between VS Code and the wiz language server (output channel \"wiz\")."
+        }
+      }
+    },
+    "configurationDefaults": {
+      "[wizjob]": {
+        "editor.semanticHighlighting.enabled": true
+      },
+      "editor.semanticTokenColorCustomizations": {
+        "rules": {
+          "*.dropped:wizjob": {
+            "strikethrough": true
+          }
         }
       }
     }

@@ -1,7 +1,8 @@
 """`wiz lsp`: the language server for job files (language id wizjob, *.job), over stdio.
 
-A thin pygls layer over analysis.py: it converts positions (LSP uses 0-based
-lines and UTF-16 code units) and result types, and debounces diagnostics.
+A thin pygls layer over analysis.py and semantic.py: it converts positions (LSP
+uses 0-based lines and UTF-16 code units) and result types, and debounces
+diagnostics.
 """
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ from pygls.lsp.server import LanguageServer
 from pygls.uris import to_fs_path
 
 from .. import __version__
-from . import analysis
+from . import analysis, semantic
 
 LANGUAGE_ID = "wizjob"
 DEBOUNCE = 0.3          # seconds between the last change and diagnostics
@@ -78,6 +79,34 @@ def _range(lines: list[str], line: int, start: int, end: int) -> T.Range:
     """LSP range from a 1-based line and 0-based character offsets."""
     text = lines[line - 1] if 0 < line <= len(lines) else ""
     return T.Range(T.Position(line - 1, u16(text, start)), T.Position(line - 1, u16(text, end)))
+
+
+LEGEND = T.SemanticTokensLegend(token_types=list(semantic.LEGEND_TYPES),
+                                token_modifiers=list(semantic.LEGEND_MODIFIERS))
+_TYPE_INDEX = {t: i for i, t in enumerate(semantic.LEGEND_TYPES)}
+_MOD_BIT = {m: 1 << i for i, m in enumerate(semantic.LEGEND_MODIFIERS)}
+
+
+def encode(toks: list[semantic.SemTok], lines: list[str],
+           within: T.Range | None = None) -> list[int]:
+    """LSP's relative encoding of semantic tokens (UTF-16 columns); with within,
+    only the tokens that overlap that range."""
+    data: list[int] = []
+    prev_line = prev_col = 0
+    for t in toks:
+        text = lines[t.line - 1] if 0 < t.line <= len(lines) else ""
+        line, start, end = t.line - 1, u16(text, t.start), u16(text, t.end)
+        if within is not None and not (
+                (line, start) < (within.end.line, within.end.character)
+                and (line, end) > (within.start.line, within.start.character)):
+            continue
+        col = start - prev_col if line == prev_line else start
+        mods = 0
+        for m in t.mods:
+            mods |= _MOD_BIT[m]
+        data += [line - prev_line, col, end - start, _TYPE_INDEX[t.type], mods]
+        prev_line, prev_col = line, start
+    return data
 
 
 def to_diagnostic(d: analysis.Diag, lines: list[str]) -> T.Diagnostic:
@@ -151,6 +180,16 @@ def create_server() -> WizLanguageServer:
         if md is None:
             return None
         return T.Hover(contents=T.MarkupContent(T.MarkupKind.Markdown, md))
+
+    @server.feature(T.TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL, LEGEND)
+    def semantic_tokens_full(ls: WizLanguageServer, params: T.SemanticTokensParams):
+        text, path, lines = ls.document(params.text_document.uri)
+        return T.SemanticTokens(data=encode(semantic.tokens(text, path), lines))
+
+    @server.feature(T.TEXT_DOCUMENT_SEMANTIC_TOKENS_RANGE, LEGEND)
+    def semantic_tokens_range(ls: WizLanguageServer, params: T.SemanticTokensRangeParams):
+        text, path, lines = ls.document(params.text_document.uri)
+        return T.SemanticTokens(data=encode(semantic.tokens(text, path), lines, params.range))
 
     return server
 

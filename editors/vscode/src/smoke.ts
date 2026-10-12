@@ -1,6 +1,6 @@
 // CI-free smoke test: start the wiz language server the way the extension does
 // (same command resolution), speak LSP to it over stdio, and check one
-// diagnostic and one completion.
+// diagnostic, one completion and the semantic tokens.
 //
 //   npm run smoke                                  # uses `wiz lsp` from PATH
 //   npm run smoke -- --server ~/.venvs/wiz/bin/wiz  # or a given wiz
@@ -14,7 +14,8 @@ import {
   CompletionItem, CompletionList, CompletionRequest, createProtocolConnection,
   DidOpenTextDocumentNotification, ExitNotification, InitializedNotification,
   InitializeRequest, InsertTextFormat, PublishDiagnosticsNotification,
-  PublishDiagnosticsParams, ShutdownRequest, StreamMessageReader, StreamMessageWriter,
+  PublishDiagnosticsParams, SemanticTokensRequest, ShutdownRequest, StreamMessageReader,
+  StreamMessageWriter,
 } from "vscode-languageserver-protocol/node";
 
 import { DEFAULT_COMMAND, resolveCommand } from "./server";
@@ -98,6 +99,16 @@ async function main(): Promise<void> {
     check(labels.includes("in") && traces !== undefined &&
           traces.insertTextFormat === InsertTextFormat.Snippet,
           "completion at a new line offers modules as snippets", labels.join(", "));
+
+    const legend = init.capabilities.semanticTokensProvider?.legend;
+    const tokens = await withTimeout(Promise.race([spawned, conn.sendRequest(
+      SemanticTokensRequest.type, { textDocument: { uri } })]), "semantic tokens");
+    // the first token: `in` at line 1, column 1 (a builtin module)
+    const [line, col, len, type, mods] = tokens?.data.slice(0, 5) ?? [];
+    const modifiers = (legend?.tokenModifiers ?? []).filter((_, i) => (mods ?? 0) & (1 << i));
+    check(line === 0 && col === 0 && len === 2 && legend?.tokenTypes[type] === "module" &&
+          modifiers.includes("defaultLibrary"),
+          "semantic tokens: 'in' is a builtin module", JSON.stringify(tokens?.data.slice(0, 10)));
 
     await withTimeout(conn.sendRequest(ShutdownRequest.type), "shutdown");
     await conn.sendNotification(ExitNotification.type);

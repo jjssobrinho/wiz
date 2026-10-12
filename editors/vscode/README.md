@@ -7,6 +7,15 @@ A thin VS Code extension for wiz job files (`*.job`, language id `wizjob`):
   (`list`, `range`, `vec`, `sqrt`, ...);
 * diagnostics, completion and hover from the wiz language server (`wiz lsp`):
   all language logic lives in the Python server, the extension only starts it;
+* semantic highlighting from the server: vectors, attributes, where a name is
+  created (`declaration`) or overwritten (`modification`), and dropped vectors
+  struck through. The extension declares the custom token types (`module`,
+  `action`, `vector`, `attribute`) and the `dropped` modifier, maps each type to
+  the grammar's TextMate scopes so themes without semantic rules still color
+  them, and turns `editor.semanticHighlighting.enabled` on for `[wizjob]` with
+  the rule `"*.dropped:wizjob": { "strikethrough": true }`. Until the server
+  answers, the TextMate grammar colors the file. Customize with
+  `editor.semanticTokenColorCustomizations`, e.g. `"vector:wizjob": "#4ec9b0"`;
 * commands **wiz: Dry run job** (`Ctrl+Alt+D` in a job file) and **wiz: Run job**
   (also in the editor title bar and context menu) that run
   `wiz run [--dry-run] <file>` in an integrated terminal from the job's folder;

@@ -1,0 +1,129 @@
+-- Neovim client for the wiz language server. All language logic lives in
+-- `wiz lsp`; this module only wires it up.
+local M = {}
+
+M.defaults = {
+  -- Command that starts the language server, e.g.
+  -- { vim.fn.expand("~/.venvs/wiz/bin/wiz"), "lsp" }.
+  cmd = { "wiz", "lsp" },
+  -- Show the completion menu while typing (vim.lsp.completion autotrigger).
+  autocomplete = true,
+  -- Color names from the server (vectors, attributes, ...) on top of syntax/wizjob.vim.
+  semantic_tokens = true,
+}
+
+-- Default colors of the server's semantic tokens; a colorscheme can override them.
+M.highlights = {
+  ["@lsp.type.module.wizjob"] = { link = "Statement" },
+  ["@lsp.type.action.wizjob"] = { link = "Keyword" },
+  ["@lsp.type.parameter.wizjob"] = { link = "Identifier" },
+  ["@lsp.type.vector.wizjob"] = { link = "Type" },
+  ["@lsp.type.attribute.wizjob"] = { link = "Special" },
+  ["@lsp.type.function.wizjob"] = { link = "Function" },
+  ["@lsp.type.macro.wizjob"] = { link = "PreProc" },
+  ["@lsp.mod.dropped.wizjob"] = { strikethrough = true },
+  ["@lsp.mod.declaration.wizjob"] = { bold = true },
+}
+
+local function set_highlights()
+  for name, hl in pairs(M.highlights) do
+    vim.api.nvim_set_hl(0, name, vim.tbl_extend("force", hl, { default = true }))
+  end
+end
+
+local function notify_error(msg)
+  vim.notify("wiz: " .. msg, vim.log.levels.ERROR)
+end
+
+-- The wiz command without the trailing "lsp", e.g. { "/path/wiz" } or
+-- { "python", "-m", "wiz.cli" }; :WizRun uses the same executable as the server.
+local function wiz_command(cmd)
+  local base = vim.list_slice(cmd, 1, #cmd)
+  if base[#base] == "lsp" then
+    table.remove(base)
+  end
+  return base
+end
+
+local function check_executable(cmd)
+  if vim.fn.executable(cmd[1]) == 1 then
+    return true
+  end
+  notify_error(("executable not found: %s (set opts.cmd, e.g. "
+    .. "{ vim.fn.expand(\"~/.venvs/wiz/bin/wiz\"), \"lsp\" })"):format(cmd[1]))
+  return false
+end
+
+local function run(cmd, dry_run)
+  local buf = vim.api.nvim_get_current_buf()
+  local file = vim.api.nvim_buf_get_name(buf)
+  if vim.bo[buf].filetype ~= "wizjob" or file == "" then
+    notify_error("the current buffer is not a saved .job file")
+    return
+  end
+  if not check_executable(cmd) then
+    return
+  end
+  local ok, err = pcall(vim.cmd, "update")
+  if not ok then
+    notify_error("cannot save " .. file .. ": " .. tostring(err))
+    return
+  end
+  local argv = vim.list_extend(vim.list_slice(cmd), { "run" })
+  if dry_run then
+    table.insert(argv, "--dry-run")
+  end
+  table.insert(argv, file)
+  vim.cmd("botright new")
+  vim.fn.jobstart(argv, { term = true, cwd = vim.fs.dirname(file) })
+end
+
+function M.setup(opts)
+  if vim.fn.has("nvim-0.11") == 0 then
+    notify_error("Neovim >= 0.11 is required")
+    return
+  end
+  opts = vim.tbl_extend("force", M.defaults, opts or {})
+  local cmd = vim.list_slice(opts.cmd)
+  cmd[1] = vim.fs.normalize(cmd[1])
+  local wiz = wiz_command(cmd)
+
+  vim.api.nvim_create_user_command("WizRun", function() run(wiz, false) end,
+    { desc = "Save and run the current wiz job" })
+  vim.api.nvim_create_user_command("WizDryRun", function() run(wiz, true) end,
+    { desc = "Save and dry-run the current wiz job" })
+
+  if not check_executable(cmd) then
+    return
+  end
+
+  vim.lsp.config("wiz", {
+    cmd = cmd,
+    filetypes = { "wizjob" },
+    root_markers = { "wiz.env", ".git" },
+    on_init = function(client)
+      if not opts.semantic_tokens then
+        client.server_capabilities.semanticTokensProvider = nil   -- before any buffer attaches
+      end
+    end,
+  })
+  vim.lsp.enable("wiz")
+
+  local group = vim.api.nvim_create_augroup("wiz", { clear = true })
+  set_highlights()
+  -- :colorscheme clears highlights; put the defaults back (the scheme's own win)
+  vim.api.nvim_create_autocmd("ColorScheme", { group = group, callback = set_highlights })
+  if opts.autocomplete then
+    vim.api.nvim_create_autocmd("LspAttach", {
+      group = group,
+      callback = function(args)
+        local client = vim.lsp.get_client_by_id(args.data.client_id)
+        if client and client.name == "wiz" then
+          vim.lsp.completion.enable(true, client.id, args.buf, { autotrigger = true })
+        end
+      end,
+    })
+  end
+end
+
+return M

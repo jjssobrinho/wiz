@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -214,11 +215,61 @@ def _diag(e: JobError, severity: str = "error") -> Diag:
                 severity)
 
 
+@dataclass
+class Analysis:
+    """What the server knows about one version of a job: its diagnostics and,
+    for every module validation reached, the streams around it.
+
+    modules  the configured modules, in job order, up to the first one that
+             failed to parse or configure
+    streams  per module of modules: (stream entering it, stream leaving it), for
+             the modules validation got through; the module validation stopped
+             at gets (stream entering it, None)
+    last     the last stream validation produced (None if it produced none)
+    """
+    env: dict[str, str]
+    diags: list[Diag] = field(default_factory=list)
+    modules: list[Module] = field(default_factory=list)
+    streams: list[tuple[StreamInfo | None, StreamInfo | None]] = field(default_factory=list)
+    last: StreamInfo | None = None
+
+
+_ANALYSES: OrderedDict = OrderedDict()     # key -> (time.monotonic(), Analysis)
+FRESH = 1.0             # seconds an analysis is reused for diagnostics
+
+
+def analyze(text: str, path: str, env: Mapping[str, str] | None = None,
+            max_age: float | None = None) -> Analysis:
+    """Parse, configure and statically validate a job, cached by text, path and
+    environment so diagnostics and semantic tokens share one validation.
+
+    max_age  reuse a cached analysis only if it is at most this many seconds old
+             (files the job reads may have changed since); None: any age
+    """
+    env, env_error = environment(path, env)
+    key = (path, text, tuple(sorted(env.items())))
+    hit = _ANALYSES.get(key)
+    if hit is not None and (max_age is None or time.monotonic() - hit[0] <= max_age):
+        _ANALYSES.move_to_end(key)
+        return hit[1]
+    result = _analyze(text, path, env, env_error)
+    _ANALYSES[key] = (time.monotonic(), result)
+    _ANALYSES.move_to_end(key)
+    if len(_ANALYSES) > 16:
+        _ANALYSES.popitem(last=False)
+    return result
+
+
 def diagnostics(text: str, path: str, env: Mapping[str, str] | None = None) -> list[Diag]:
     """Every syntax and configuration error, the first validation error, and
-    validation warnings. Static: no trace sample is read."""
-    env, env_error = environment(path, env)
-    out: list[Diag] = []
+    validation warnings. Static: no trace sample is read. Reuses an analysis
+    only from the last second (e.g. the one semantic tokens just made)."""
+    return list(analyze(text, path, env, max_age=FRESH).diags)
+
+
+def _analyze(text: str, path: str, env: dict[str, str], env_error: JobError | None) -> Analysis:
+    result = Analysis(env)
+    out = result.diags
     if env_error is not None:
         s = env_error.span
         out.append(Diag(1, 1, 1, f"{Path(env_error.path).name}: {env_error.msg}", "error",
@@ -253,6 +304,7 @@ def diagnostics(text: str, path: str, env: Mapping[str, str] | None = None) -> l
         if m is None:
             break
         good.append(m)
+    result.modules = good
     if good:
         flow = Flow(good)
         try:
@@ -268,8 +320,38 @@ def diagnostics(text: str, path: str, env: Mapping[str, str] | None = None) -> l
             if w.span is not None:
                 out.append(Diag(w.span.line, w.span.col, w.span.end_col,
                                 f"{w.module}: {w.msg}", "warning"))
+        result.streams, result.last = _module_streams(flow)
     out.sort(key=lambda d: (d.line, d.col))
-    return out
+    return result
+
+
+def _module_streams(flow: Flow):
+    """(before, after) per user module from a (possibly failed) validation: a
+    fused step contributes one entry per part. The module validation stopped at
+    gets (before, None); modules after it get nothing."""
+    streams: list[tuple[StreamInfo | None, StreamInfo | None]] = []
+    before: StreamInfo | None = None
+    infos = flow.infos or []
+    for i, step in enumerate(flow.steps or []):
+        done = i < len(infos)
+        parts = getattr(step, "parts", None)
+        if parts is None:
+            streams.append((before, infos[i] if done else None))
+            if not done:
+                break
+            before = infos[i]
+            continue
+        part_infos = getattr(step, "part_infos", [])
+        for j, _ in enumerate(parts):
+            if j < len(part_infos):
+                streams.append((before, part_infos[j]))
+                before = part_infos[j]
+            else:
+                streams.append((before, None))
+                break
+        if not done:
+            break
+    return streams, before
 
 
 # ----------------------------------------------------------------------------

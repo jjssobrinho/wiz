@@ -318,7 +318,9 @@ bad value, the key for an unknown key, the module name for a module-level proble
 speaking LSP over stdio. It needs the `lsp` extra: `pip install 'wiz[lsp]'`.
 
 For VS Code there is a small extension in [editors/vscode](editors/vscode/README.md)
-(highlighting, the language server, Run / Dry run commands).
+(highlighting, the language server, Run / Dry run commands). For Neovim >= 0.11
+there is a Lua plugin in [editors/nvim](editors/nvim/README.md) (the same, with
+`:WizRun` / `:WizDryRun`).
 
 * Diagnostics as you type (300 ms after the last change): every syntax and
   parameter error, the first validation error, and warnings such as a selection
@@ -334,8 +336,39 @@ For VS Code there is a small extension in [editors/vscode](editors/vscode/README
 * Hover: a module's help and parameters, a parameter's type, default, units and
   help, and for an attribute or vector its type, units and where it came from
   (an input file or the line that created it).
+* Semantic highlighting (`textDocument/semanticTokens/full` and `/range`):
+  names are colored from what validation knows, not from patterns. A name is a
+  vector or an attribute exactly when completion would offer it there. Unknown
+  names get no token, since a diagnostic covers them. Lines with errors still
+  get their module and key tokens. Comments, strings, numbers and operators are
+  left to the editor's grammar, but names inside quoted expressions
+  (`expr="TRACE - MODEL*scale"`) are tokenized. The legend is stable (indices
+  are only ever appended):
 
-Neovim:
+  | token type  | what                                                      |
+  |-------------|-----------------------------------------------------------|
+  | `module`    | module name (custom; VS Code superType `function`)         |
+  | `action`    | `attributes add`, `traces compute`, … (custom; `keyword`)  |
+  | `parameter` | key before `=`                                             |
+  | `vector`    | vector name, anywhere in a value (custom; `variable`)      |
+  | `attribute` | attribute name (custom; `property`)                        |
+  | `function`  | `list`, `range`, `vec` and expression functions            |
+  | `macro`     | `$VAR`, `${VAR}`                                           |
+
+  | modifier         | where                                                                  |
+  |------------------|------------------------------------------------------------------------|
+  | `declaration`    | a vector or attribute created here (`name=`, `out=`, `to=`, a module's own `primaries=`, the new name in `merge=vec(...)`) |
+  | `modification`   | an existing one overwritten here (`overwrite=true`, `out=` equal to `vector=`) |
+  | `defaultLibrary` | a builtin module (not a plugin or adapter)                             |
+  | `dropped`        | names in `drop=` and `traces delete names=`, and any later reference to a vector removed from the stream (custom) |
+
+  Declarations and modifications are read from the stream's origins: a name a
+  module's `str` parameter gives is a declaration if the module created it, and
+  a modification if it was already there and the module rewrote it. Tokens and
+  diagnostics share one cached validation.
+
+Neovim (the plugin in [editors/nvim](editors/nvim/README.md) does this and more;
+without it):
 
 ```lua
 vim.filetype.add({ extension = { job = "wizjob" } })

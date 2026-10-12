@@ -1,0 +1,180 @@
+-- Headless smoke test for the Neovim plugin: opens examples/marmousi_qc.job,
+-- waits for the wiz language server, and checks filetype, syntax groups, one
+-- completion and the semantic tokens of a small job. Exits non-zero on failure.
+--
+--   nvim --headless --clean -u editors/nvim/test/smoke.lua            # from the repo root
+--   WIZ=~/.venvs/wiz/bin/wiz nvim --headless --clean -u editors/nvim/test/smoke.lua
+local TIMEOUT_MS = 15000
+
+local plugin = vim.fs.dirname(vim.fs.dirname(vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p")))
+local repo = vim.fs.dirname(vim.fs.dirname(plugin))
+local wiz = vim.fs.normalize(os.getenv("WIZ") or "~/.venvs/wiz/bin/wiz")
+if vim.fn.executable(wiz) == 0 then
+  wiz = "wiz"
+end
+
+vim.opt.rtp:prepend(plugin)
+vim.cmd("filetype plugin on")
+vim.cmd("syntax on")
+
+local failures = 0
+local function check(ok, what, detail)
+  io.stdout:write(("%s  %s%s\n"):format(ok and "PASS" or "FAIL", what,
+    (ok or not detail) and "" or (": " .. detail)))
+  if not ok then
+    failures = failures + 1
+  end
+end
+
+local function finish()
+  io.stdout:write(failures == 0 and "ok\n" or ("%d failure(s)\n"):format(failures))
+  vim.cmd(failures == 0 and "qall!" or "cquit! 1")
+end
+
+-- Syntax group (and the highlight group it links to) at the first occurrence of
+-- `needle` on line `lnum`, `offset` characters into it.
+local function syntax_at(lnum, needle, offset)
+  local line = vim.fn.getline(lnum)
+  local col = line:find(needle, 1, true)
+  if not col then
+    return "<" .. needle .. " not on line " .. lnum .. ">", ""
+  end
+  local id = vim.fn.synID(lnum, col + (offset or 0), 1)
+  local name = vim.fn.synIDattr(id, "name")
+  return name, name ~= "" and vim.api.nvim_get_hl(0, { name = name, link = true }).link or ""
+end
+
+local function line_of(pattern)
+  for i, l in ipairs(vim.api.nvim_buf_get_lines(0, 0, -1, false)) do
+    if l:match(pattern) then
+      return i
+    end
+  end
+  return 0
+end
+
+local semantic_tokens
+
+local function main()
+  io.stdout:write(("nvim %s, server: %s lsp\n"):format(tostring(vim.version()), wiz))
+  require("wiz").setup({ cmd = { wiz, "lsp" } })
+  vim.cmd.edit(vim.fn.fnameescape(repo .. "/examples/marmousi_qc.job"))
+  local buf = vim.api.nvim_get_current_buf()
+
+  check(vim.bo.filetype == "wizjob", "filetype is wizjob", vim.bo.filetype)
+  check(vim.bo.commentstring == "# %s" and vim.bo.expandtab, "ftplugin settings",
+    vim.bo.commentstring)
+
+  local l_in, l_attr = line_of("^in%s"), line_of("^attributes%s")
+  local l_expr, l_qc = line_of("^%s+expr="), line_of("^qcamp%s")
+  local cases = {
+    { 1, "#", 0, "wizjobComment", "Comment" },
+    { l_in, "in", 0, "wizjobModule", "Statement" },
+    { l_in, "file=", 0, "wizjobKey", "Identifier" },
+    { l_in, "$WIZ_TEST_SU", 0, "wizjobVariable", "PreProc" },
+    { l_in, "range(", 0, "wizjobFunction", "Function" },
+    { l_in, "1, ", 0, "wizjobNumber", "Number" },
+    { l_attr, "add", 0, "wizjobAction", "Statement" },
+    { l_expr, "\"1000", 0, "wizjobString", "String" },
+    { l_expr, "1000", 0, "wizjobNumber", "Number" },
+    { l_expr, "sqrt", 0, "wizjobFunction", "Function" },
+    { l_qc, "from=", 0, "wizjobKey", "Identifier" },
+    { l_qc, "50", 0, "wizjobNumber", "Number" },
+  }
+  for _, c in ipairs(cases) do
+    local name, linked = syntax_at(c[1], c[2], c[3])
+    check(name == c[4] and linked == c[5], ("syntax %q on line %d is %s -> %s"):format(c[2], c[1], c[4], c[5]),
+      name .. " -> " .. linked)
+  end
+  -- vector names: no example line has one, so check on a scratch line
+  vim.api.nvim_buf_set_lines(buf, -1, -1, false, { "traces compute name=ENV expr=\"abs(DATA)\"" })
+  local last = vim.api.nvim_buf_line_count(buf)
+  local name, linked = syntax_at(last, "DATA", 0)
+  check(name == "wizjobVector" and linked == "Type", "syntax vector name is wizjobVector -> Type",
+    name .. " -> " .. linked)
+  vim.api.nvim_buf_set_lines(buf, last - 1, last, false, {})
+
+  local client
+  vim.wait(TIMEOUT_MS, function()
+    client = vim.lsp.get_clients({ bufnr = buf, name = "wiz" })[1]
+    return client ~= nil and client.initialized
+  end, 50)
+  check(client ~= nil, "wiz client attached")
+  if not client then
+    return finish()
+  end
+
+  local empty = line_of("^$")
+  check(empty > 0, "example has an empty line")
+  local resp = client:request_sync("textDocument/completion", {
+    textDocument = vim.lsp.util.make_text_document_params(buf),
+    position = { line = empty - 1, character = 0 },
+  }, TIMEOUT_MS, buf)
+  local result = resp and resp.result or {}
+  local items = result.items or result
+  local labels = {}
+  for _, item in ipairs(items) do
+    table.insert(labels, item.label)
+  end
+  check(vim.list_contains(labels, "in"), "completion at an empty line offers \"in\"",
+    resp and resp.err and vim.inspect(resp.err) or table.concat(labels, ", "))
+
+  local completion = false
+  for _, au in ipairs(vim.api.nvim_get_autocmds({ group = "wiz", event = "LspAttach" })) do
+    completion = completion or au.callback ~= nil
+  end
+  check(completion, "autocomplete LspAttach hook installed")
+  check(vim.fn.exists(":WizRun") == 2 and vim.fn.exists(":WizDryRun") == 2, ":WizRun and :WizDryRun exist")
+
+  semantic_tokens()
+  finish()
+end
+
+-- Semantic tokens need a job that validates: read the (read-only) test fixture
+-- tests/data/v01.wiz from a job in a temporary directory.
+semantic_tokens = function()
+  local dir = vim.fn.tempname()
+  vim.fn.mkdir(dir, "p")
+  local job = dir .. "/semantic.job"
+  vim.fn.writefile({
+    "in file=" .. repo .. "/tests/data/v01.wiz",
+    "traces compute name=ENV expr=\"abs(TRACE)\"",
+    "sort keys=fldr drop=ENV",
+  }, job)
+  vim.cmd.edit(vim.fn.fnameescape(job))
+  local buf = vim.api.nvim_get_current_buf()
+  local col = vim.fn.getline(2):find("TRACE", 1, true) - 1
+
+  local function groups(row, c)
+    local out = {}
+    for _, t in ipairs(vim.inspect_pos(buf, row, c).semantic_tokens) do
+      table.insert(out, t.opts.hl_group)
+    end
+    return out
+  end
+  local found = {}
+  vim.wait(TIMEOUT_MS, function()
+    found = groups(1, col)
+    return #found > 0
+  end, 50)
+  check(vim.list_contains(found, "@lsp.type.vector.wizjob"),
+    "semantic token: TRACE in the expression is @lsp.type.vector.wizjob", table.concat(found, ", "))
+  local drop = groups(2, vim.fn.getline(3):find("ENV", 1, true) - 1)
+  check(vim.list_contains(drop, "@lsp.mod.dropped.wizjob"),
+    "semantic token: ENV in drop= carries @lsp.mod.dropped.wizjob", table.concat(drop, ", "))
+  local hl = vim.api.nvim_get_hl(0, { name = "@lsp.type.vector.wizjob", link = true })
+  check(hl.link == "Type", "@lsp.type.vector.wizjob links to Type", vim.inspect(hl))
+  vim.fn.delete(dir, "rf")
+end
+
+vim.api.nvim_create_autocmd("VimEnter", {
+  once = true,
+  nested = true, -- so :edit fires BufRead/FileType (filetype, syntax, LSP)
+  callback = function()
+    local ok, err = xpcall(main, debug.traceback)
+    if not ok then
+      check(false, "smoke test raised", err)
+      finish()
+    end
+  end,
+})

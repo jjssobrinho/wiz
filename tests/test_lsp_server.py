@@ -9,6 +9,7 @@ pytest.importorskip("pygls")
 from lsprotocol import types as T                       # noqa: E402
 from pygls.lsp.client import LanguageClient              # noqa: E402
 
+from wiz.lsp.semantic import LEGEND_MODIFIERS, LEGEND_TYPES   # noqa: E402
 from wiz.lsp.server import from_u16, u16                 # noqa: E402
 
 from test_io import make_wiz                             # noqa: E402
@@ -84,6 +85,16 @@ async def _session(tmp_path):
             T.TextDocumentIdentifier(uri), T.Position(1, len("sort keys=fl")))), TIMEOUT)
         assert hov.contents.kind == T.MarkupKind.Markdown
         assert hov.contents.value.startswith("**fldr** — attribute · i32")
+
+        sem = result.capabilities.semantic_tokens_provider
+        assert sem.full and sem.range
+        assert list(sem.legend.token_types) == list(LEGEND_TYPES)
+        assert list(sem.legend.token_modifiers) == list(LEGEND_MODIFIERS)
+        tokens = await asyncio.wait_for(client.text_document_semantic_tokens_full_async(
+            T.SemanticTokensParams(T.TextDocumentIdentifier(uri))), TIMEOUT)
+        # in (module, defaultLibrary), file (parameter), sort, keys, fldr (attribute)
+        assert list(tokens.data) == [0, 0, 2, 0, 4, 0, 3, 4, 2, 0, 1, 0, 4, 0, 4,
+                               0, 5, 4, 2, 0, 0, 5, 4, 4, 0]
 
         client.text_document_did_close(T.DidCloseTextDocumentParams(
             T.TextDocumentIdentifier(uri)))

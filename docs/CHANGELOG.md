@@ -3,6 +3,28 @@
 Package versions (this file) and the on-disk format version (`wiz_version` in
 `meta.json`) are numbered independently; see *Versioning* in [SPEC.md](SPEC.md).
 
+## Unreleased
+
+### Language server
+- Semantic highlighting: `wiz lsp` answers `textDocument/semanticTokens/full` and
+  `/range`. Token types `module`, `action`, `parameter`, `vector`, `attribute`,
+  `function`, `macro`; modifiers `declaration`, `modification`, `defaultLibrary`,
+  `dropped` (README, *Editor support*). Names are classified from static
+  validation (the stream each module sees), so a vector or attribute name is
+  colored exactly when completion would offer it, including inside quoted
+  expressions. Dropped vectors and later references to them carry `dropped`.
+- Diagnostics and semantic tokens share one cached analysis per document text.
+- `Flow.validate()` keeps `flow.infos` for the steps validated before an error.
+
+### Editors
+- Neovim plugin in `editors/nvim` (Neovim >= 0.11): filetype, syntax fallback,
+  the language server via `vim.lsp.config`, completion autotrigger,
+  `:WizRun` / `:WizDryRun`, default highlight links for the semantic tokens
+  (`opts.semantic_tokens`), and a headless smoke test.
+- VS Code: declares the custom token types and the `dropped` modifier, maps
+  them to TextMate scopes, enables semantic highlighting for `wizjob` and
+  strikes dropped vectors through. The TextMate grammar remains the fallback.
+
 ## 0.4.0
 
 External programs (SU, Madagascar) as flow modules, and a language server for job
