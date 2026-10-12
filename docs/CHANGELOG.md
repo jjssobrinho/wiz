@@ -5,6 +5,22 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
 
 ## Unreleased
 
+### External-program adapters
+- `wiz.adapters`: run SU and Madagascar programs as flow modules, each described by
+  a YAML file (docs/ADAPTERS.md, docs/adapter.schema.json), read from
+  `$WIZ_ADAPTER_PATH`. A module is registered only when its program is found on
+  PATH, or in `$CWPROOT/bin` / `$RSFROOT/bin`. `wiz modules --all` lists the others
+  with the reason. No descriptors ship yet.
+- SU programs run in stream mode (one process, concurrent writer and reader
+  threads) or gather mode. wiz_id travels in unass0/unass1 and is checked on
+  return. Only declared headers are read back. Parameters in seconds are given in
+  ms. Every adapter takes `vector=` and `out=`.
+- Madagascar programs run per gather on RSF streams through pipes.
+- Run summary: process count and time inside external programs per adapter step.
+  The run log also gets debug messages (command lines, program stderr), which the
+  terminal does not show.
+- New dependency: PyYAML.
+
 ### Datasets
 - The `wiz run` history entry written by `out` records `log`: the absolute path of
   the run log that created the dataset (`<job>.log`), or `null` when the flow ran

@@ -30,6 +30,7 @@ wiz upgrade old.wiz                     # migrate a format 0.1 dataset in place
 wiz run job.job [--dry-run]             # run a job file (see below)
 wiz modules [NAME] [--markdown]         # list modules, describe one (JSON), or print the reference
 wiz modules --json                      # every module's descriptor (docs/descriptor.schema.json)
+wiz modules --all                       # ... plus adapters whose program is not installed
 wiz lsp                                 # language server for job files (see Editor support)
 
 # headers only: nothing below reads or rewrites traces
@@ -358,6 +359,12 @@ file-types = ["job"]
 comment-token = "#"
 language-servers = ["wiz"]
 ```
+
+## External programs (SU, Madagascar)
+
+SU and Madagascar programs run as modules through adapters: one YAML descriptor
+per program, read from `$WIZ_ADAPTER_PATH` and registered when the program is
+installed. See [docs/ADAPTERS.md](docs/ADAPTERS.md).
 
 ## Writing a plugin
 

@@ -1,0 +1,255 @@
+"""Adapter descriptors: one YAML file per external program (docs/adapter.schema.json).
+
+A descriptor is checked here by hand (the runtime does not need jsonschema) and
+turned into the Param declarations of an ordinary module. Parameters given in
+seconds (units: s) are exposed in milliseconds, like every time in wiz, and
+converted back to seconds on the program's command line.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from ..dataset import WizError
+from ..runtime.module import Param
+from ..su import DATASET_FIELDS, SU_KEYS
+
+PACKAGES = ("su", "madagascar")
+MODES = ("stream", "gather")
+BEHAVIORS = ("1:1", "reducing")
+PARAM_TYPES = ("int", "float", "str", "bool", "ints", "floats", "strs")
+UNITS = ("s", "ms", "Hz", "m", "none")
+KINDS = ("plain", "su_key")
+ADAPTER_PARAMS = ("vector", "out")      # added to every adapter module
+RESERVED = frozenset(ADAPTER_PARAMS) | {"drop", "base_dir"}
+WIZ_ID_FIELDS = ("unass0", "unass1")    # carry wiz_id through SU programs
+NOT_WRITABLE = frozenset(DATASET_FIELDS) | set(WIZ_ID_FIELDS)
+
+_TOP_KEYS = {"program", "package", "help", "mode", "trace_behavior", "params",
+             "headers_read", "headers_written", "axis2"}
+_REQUIRED_TOP = ("program", "package", "help", "mode", "trace_behavior")
+_PARAM_KEYS = {"name", "type", "default", "required", "choices", "units", "help", "kind"}
+
+
+class DescriptorError(WizError):
+    pass
+
+
+@dataclass(frozen=True)
+class ParamSpec:
+    name: str
+    type: str
+    default: Any = None
+    required: bool = False
+    choices: tuple | None = None
+    units: str = "none"
+    help: str = ""
+    kind: str = "plain"
+
+    @property
+    def seconds(self) -> bool:
+        """Given in seconds to the program, exposed in ms."""
+        return self.units == "s"
+
+    def to_param(self) -> Param:
+        units = {"s": "ms", "none": None}.get(self.units, self.units)
+        default, choices, help = self.default, self.choices, self.help
+        if self.seconds:
+            default = _scale(default, 1000.0)
+            choices = _scale(choices, 1000.0)
+            help = f"{help} (ms)" if help else "(ms)"
+        if self.kind == "su_key":
+            choices = tuple(sorted(SU_KEYS))
+        return Param(self.name, self.type, default=default, required=self.required,
+                     choices=choices, units=units, help=help)
+
+
+@dataclass(frozen=True)
+class Axis2:
+    """Madagascar axis 2: the trace index, or a regular attribute."""
+    attribute: str | None = None    # None: trace index
+    tolerance: float = 0.0
+
+
+@dataclass(frozen=True)
+class Descriptor:
+    program: str
+    package: str
+    help: str
+    mode: str
+    trace_behavior: str
+    params: tuple[ParamSpec, ...] = ()
+    headers_read: tuple[str, ...] = ()
+    headers_written: tuple[str, ...] = ()
+    axis2: Axis2 = field(default_factory=Axis2)
+    path: str | None = None
+
+    def spec(self, name: str) -> ParamSpec | None:
+        return next((p for p in self.params if p.name == name), None)
+
+
+def _scale(v, f: float):
+    """A number or list of numbers multiplied by f (None and others unchanged)."""
+    if isinstance(v, bool) or v is None:
+        return v
+    if isinstance(v, (int, float)):
+        return round(v * f, 9)
+    if isinstance(v, (list, tuple)):
+        return type(v)(_scale(x, f) for x in v)
+    return v
+
+
+def load_descriptor(path) -> Descriptor:
+    """Read and check one YAML descriptor file."""
+    import yaml
+
+    path = Path(path)
+    try:
+        data = yaml.safe_load(path.read_text())
+    except (OSError, yaml.YAMLError) as e:
+        raise DescriptorError(f"{path}: cannot read descriptor: {e}") from None
+    return parse_descriptor(data, str(path))
+
+
+def parse_descriptor(data, where: str = "descriptor") -> Descriptor:
+    """Check a descriptor's data (as loaded from YAML) and build a Descriptor."""
+    def fail(msg):
+        raise DescriptorError(f"{where}: {msg}")
+
+    if not isinstance(data, dict):
+        fail("expected a mapping at the top level")
+    unknown = sorted(set(data) - _TOP_KEYS)
+    if unknown:
+        fail(f"unknown key(s) {unknown}; allowed: {sorted(_TOP_KEYS)}")
+    for k in _REQUIRED_TOP:
+        if k not in data:
+            fail(f"missing required key {k!r}")
+    program = data["program"]
+    if not isinstance(program, str) or not program.isidentifier():
+        fail(f"program {program!r} must be an identifier (it is also the module name)")
+    for k, allowed in (("package", PACKAGES), ("mode", MODES),
+                       ("trace_behavior", BEHAVIORS)):
+        if data[k] not in allowed:
+            fail(f"{k} must be one of {list(allowed)}, got {data[k]!r}")
+    if not isinstance(data["help"], str):
+        fail("help must be a string")
+
+    params = tuple(_param(p, i, fail) for i, p in enumerate(data.get("params") or []))
+    names = [p.name for p in params]
+    if len(set(names)) != len(names):
+        fail(f"duplicate parameter names in {names}")
+    by_name = {p.name: p for p in params}
+
+    def fields(key: str) -> tuple[str, ...]:
+        items = data.get(key) or []
+        if not isinstance(items, list):
+            fail(f"{key} must be a list")
+        for f in items:
+            if not isinstance(f, str):
+                fail(f"{key}: {f!r} is not a string")
+            if f.startswith("$"):
+                p = by_name.get(f[1:])
+                if p is None:
+                    fail(f"{key}: {f!r} refers to an unknown parameter")
+                if p.type != "str":
+                    fail(f"{key}: {f!r} refers to parameter {p.name!r} of type {p.type}, "
+                         f"expected a str (kind: su_key) parameter")
+            elif f not in SU_KEYS:
+                fail(f"{key}: {f!r} is not an SU header field")
+            elif key == "headers_written" and f in NOT_WRITABLE:
+                fail(f"{key}: {f!r} cannot be written back (it is managed by wiz)")
+        return tuple(items)
+
+    headers_read = fields("headers_read")
+    headers_written = fields("headers_written")
+
+    axis2 = Axis2()
+    if data["package"] == "madagascar":
+        if data["mode"] != "gather":
+            fail("Madagascar programs run in gather mode only (mode: gather)")
+        if data["trace_behavior"] != "1:1":
+            fail("Madagascar programs must keep the shape of their input (trace_behavior: 1:1)")
+        if headers_read or headers_written:
+            fail("headers_read/headers_written are for SU programs; RSF carries no headers")
+        axis2 = _axis2(data.get("axis2", "trace"), fail)
+    elif "axis2" in data:
+        fail("axis2 is for Madagascar programs only")
+
+    return Descriptor(program=program, package=data["package"], help=data["help"],
+                      mode=data["mode"], trace_behavior=data["trace_behavior"],
+                      params=params, headers_read=headers_read,
+                      headers_written=headers_written, axis2=axis2, path=where)
+
+
+def _param(p, i: int, fail) -> ParamSpec:
+    if not isinstance(p, dict):
+        fail(f"params[{i}] must be a mapping")
+    name = p.get("name")
+    where = f"parameter {name!r}" if isinstance(name, str) else f"params[{i}]"
+    unknown = sorted(set(p) - _PARAM_KEYS)
+    if unknown:
+        fail(f"{where}: unknown key(s) {unknown}; allowed: {sorted(_PARAM_KEYS)}")
+    if not isinstance(name, str) or not name.isidentifier():
+        fail(f"{where}: name must be an identifier")
+    if name in RESERVED:
+        fail(f"{where}: the name is reserved (every adapter has {', '.join(ADAPTER_PARAMS)}; "
+             f"drop is common to all modules)")
+    if p.get("type") not in PARAM_TYPES:
+        fail(f"{where}: type must be one of {list(PARAM_TYPES)}, got {p.get('type')!r}")
+    units = p.get("units", "none")
+    if units not in UNITS:
+        fail(f"{where}: units must be one of {list(UNITS)}, got {units!r}")
+    kind = p.get("kind", "plain")
+    if kind not in KINDS:
+        fail(f"{where}: kind must be one of {list(KINDS)}, got {kind!r}")
+    if kind == "su_key":
+        if p["type"] != "str":
+            fail(f"{where}: kind su_key needs type str")
+        if p.get("default") is not None and p["default"] not in SU_KEYS:
+            fail(f"{where}: default {p['default']!r} is not an SU header field")
+    if units == "s" and p["type"] not in ("float", "floats"):
+        fail(f"{where}: units s needs type float or floats (values become ms in wiz)")
+    choices = p.get("choices")
+    if choices is not None and not isinstance(choices, list):
+        fail(f"{where}: choices must be a list")
+    spec = ParamSpec(name=name, type=p["type"], default=p.get("default"),
+                     required=bool(p.get("required", False)),
+                     choices=tuple(choices) if choices is not None else None,
+                     units=units, help=str(p.get("help", "")), kind=kind)
+    try:
+        param = spec.to_param()
+        if param.default is not None:
+            param.convert_all(param.default, "descriptor")
+    except WizError as e:
+        fail(f"{where}: {e}")
+    return spec
+
+
+def _axis2(v, fail) -> Axis2:
+    if v == "trace":
+        return Axis2()
+    if isinstance(v, dict) and set(v) <= {"attribute", "tolerance"} and "attribute" in v:
+        attr, tol = v["attribute"], v.get("tolerance", 0.0)
+        if not isinstance(attr, str) or not attr.isidentifier():
+            fail(f"axis2: attribute {attr!r} must be an attribute name")
+        if isinstance(tol, bool) or not isinstance(tol, (int, float)) or tol < 0:
+            fail(f"axis2: tolerance must be a number >= 0, got {tol!r}")
+        return Axis2(attr, float(tol))
+    fail(f"axis2 must be 'trace' or {{attribute: NAME, tolerance: X}}, got {v!r}")
+
+
+def command_value(value, spec: ParamSpec, package: str) -> str:
+    """A configured parameter value as written on the program's command line."""
+    if spec.seconds:
+        value = _scale(value, 0.001)
+    items = value if isinstance(value, (list, tuple)) else [value]
+    return ",".join(_atom(x, package) for x in items)
+
+
+def _atom(x, package: str) -> str:
+    if isinstance(x, bool):
+        return ("y" if x else "n") if package == "madagascar" else ("1" if x else "0")
+    if isinstance(x, float):
+        return format(x, ".12g")
+    return str(x)

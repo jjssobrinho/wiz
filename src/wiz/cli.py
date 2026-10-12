@@ -198,9 +198,25 @@ def _modules(args) -> None:
     classes = list_modules()
     if not classes:
         print("no modules registered")
-        return
-    width = shutil.get_terminal_size().columns if sys.stdout.isatty() else None
-    print(module_table(classes, width), end="")
+    else:
+        width = shutil.get_terminal_size().columns if sys.stdout.isatty() else None
+        print(module_table(classes, width), end="")
+    if args.all:
+        print(unavailable_table(), end="")
+
+
+def unavailable_table() -> str:
+    """The `wiz modules --all` section listing adapters that are not registered."""
+    from .adapters import UNAVAILABLE
+
+    if not UNAVAILABLE:
+        return "\nunavailable adapters: none\n"
+    rows = [(u.name, u.package or "invalid", u.reason) for u in
+            sorted(UNAVAILABLE.values(), key=lambda u: u.name)]
+    w = [max(len(r[i]) for r in rows) for i in range(2)]
+    out = ["", "unavailable adapters:"]
+    out += [f"{r[0]:<{w[0]}}  {r[1]:<{w[1]}}  {r[2]}" for r in rows]
+    return "\n".join(out) + "\n"
 
 
 def module_table(classes, width: int | None = None) -> str:
@@ -375,6 +391,8 @@ def main(argv=None) -> int:
     s.add_argument("--json", action="store_true",
                    help="print the descriptors of all modules as JSON "
                         "(schema: docs/descriptor.schema.json)")
+    s.add_argument("--all", action="store_true",
+                   help="also list adapters whose program is not installed, with the reason")
 
     s.set_defaults(func=_modules)
 

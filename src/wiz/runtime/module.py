@@ -734,6 +734,17 @@ def get_module(name: str) -> type[Module]:
     try:
         return _REGISTRY[name]
     except KeyError:
+        from ..adapters import UNAVAILABLE
+
+        u = UNAVAILABLE.get(name)
+        if u is not None:
+            what = {"su": "an SU program", "madagascar": "a Madagascar program"}.get(
+                u.package, "an external program")
+            if u.package is None:
+                raise WizError(f"module {name!r}: its adapter descriptor {u.path} is "
+                               f"invalid: {u.reason}") from None
+            raise WizError(f"module {name!r} is an adapter for {what} that is not "
+                           f"installed: {u.reason}") from None
         close = difflib.get_close_matches(name, _REGISTRY, n=1)
         hint = f" (did you mean {close[0]!r}?)" if close else ""
         raise WizError(f"unknown module {name!r}{hint}") from None

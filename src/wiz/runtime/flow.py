@@ -43,6 +43,8 @@ class ModuleStats:
     traces_in: int = 0
     traces_out: int = 0
     seconds: float = 0.0
+    processes: int | None = None        # external programs started (adapters only)
+    external_seconds: float = 0.0       # wall time inside those programs
 
 
 class Flow:
@@ -168,6 +170,7 @@ class Flow:
         stats = [ModuleStats(m.name, (m.step or 0) + 1, m.behavior()) for m in self.steps]
         handlers = [logging.StreamHandler(sys.stderr)]
         handlers[0].setFormatter(logging.Formatter("%(message)s"))
+        handlers[0].setLevel(logging.INFO)     # debug messages go to the log file only
         if log_path is not None:
             fh = logging.FileHandler(Path(log_path), mode="w")
             fh.setFormatter(logging.Formatter("%(asctime)s %(message)s", "%Y-%m-%d %H:%M:%S"))
@@ -175,7 +178,7 @@ class Flow:
                 fh.stream.write(log_header.rstrip("\n") + "\n\n")
             handlers.append(fh)
         saved = (log.level, log.propagate)
-        log.setLevel(logging.INFO)
+        log.setLevel(logging.DEBUG)
         log.propagate = False
         for h in handlers:
             log.addHandler(h)
@@ -195,6 +198,10 @@ class Flow:
                     log.warning("%s: cleanup failed: %s: %s", m.name, type(e).__name__, e)
             raise
         finally:
+            for m, st in zip(self.steps, stats):
+                if hasattr(m, "external_seconds"):
+                    st.processes = m.processes
+                    st.external_seconds = m.external_seconds
             self._summary(stats, time.monotonic() - start, ok)
             for h in handlers:
                 log.removeHandler(h)
@@ -292,6 +299,11 @@ class Flow:
             lines.append(f"{f'{s.step} {s.name}':<{w}}  {s.behavior:<{b}}  {s.gathers_in:>10}  "
                          f"{s.gathers_out:>11}  {s.traces_in:>10}  {s.traces_out:>10}  "
                          f"{s.seconds:>8.3f}")
+        for s in stats:
+            if s.processes is not None:
+                lines.append(f"{f'{s.step} {s.name}':<{w}}  {s.processes} external process"
+                             f"{'es' * (s.processes != 1)}, {s.external_seconds:.3f} s inside "
+                             f"them")
         status = "done" if ok else "FAILED"
         lines.append(f"flow {status} in {elapsed:.3f} s")
         log.info("\n".join(lines))

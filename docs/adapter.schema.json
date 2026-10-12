@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "wiz adapter descriptor",
+  "description": "One YAML file per external program (SU or Madagascar) run as a wiz module; see docs/ADAPTERS.md. wiz checks the same rules itself when loading (wiz.adapters.descriptor), plus some this schema cannot express: '$name' references must name a str parameter, headers must be SU header fields.",
+  "type": "object",
+  "required": ["program", "package", "help", "mode", "trace_behavior"],
+  "additionalProperties": false,
+  "properties": {
+    "program": {"$ref": "#/$defs/identifier",
+                "description": "executable name (looked up on PATH, then $CWPROOT/bin or $RSFROOT/bin); also the module name"},
+    "package": {"enum": ["su", "madagascar"]},
+    "help": {"type": "string"},
+    "mode": {"enum": ["stream", "gather"],
+             "description": "stream: one process for the whole flow; gather: one process per gather (Madagascar: gather only)"},
+    "trace_behavior": {"enum": ["1:1", "reducing"],
+                       "description": "1:1: every trace comes back, in order; reducing: fewer traces (SU only)"},
+    "params": {"type": "array", "items": {"$ref": "#/$defs/param"}},
+    "headers_read": {"type": "array", "items": {"$ref": "#/$defs/field"},
+                     "description": "SU header fields the program reads"},
+    "headers_written": {"type": "array", "items": {"$ref": "#/$defs/field"},
+                        "description": "SU header fields the program writes; only these are read back"},
+    "axis2": {
+      "description": "Madagascar only: what axis 2 of the RSF stream is",
+      "oneOf": [
+        {"const": "trace"},
+        {"type": "object", "required": ["attribute"], "additionalProperties": false,
+         "properties": {"attribute": {"$ref": "#/$defs/identifier"},
+                        "tolerance": {"type": "number", "minimum": 0}}}
+      ]
+    }
+  },
+  "allOf": [
+    {"if": {"properties": {"package": {"const": "madagascar"}}},
+     "then": {"properties": {"mode": {"const": "gather"}, "trace_behavior": {"const": "1:1"},
+                             "headers_read": {"maxItems": 0},
+                             "headers_written": {"maxItems": 0}}},
+     "else": {"not": {"required": ["axis2"]}}}
+  ],
+  "$defs": {
+    "identifier": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+    "field": {"type": "string", "pattern": "^\\$?[A-Za-z_][A-Za-z0-9_]*$",
+              "description": "an SU header field, or $param naming a str parameter whose value is one"},
+    "param": {
+      "type": "object",
+      "required": ["name", "type"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"$ref": "#/$defs/identifier",
+                 "not": {"enum": ["vector", "out", "drop", "base_dir"]}},
+        "type": {"enum": ["int", "float", "str", "bool", "ints", "floats", "strs"]},
+        "default": {},
+        "required": {"type": "boolean"},
+        "choices": {"type": "array"},
+        "units": {"enum": ["s", "ms", "Hz", "m", "none"],
+                  "description": "s: exposed in ms in wiz, converted back to seconds on the command line"},
+        "help": {"type": "string"},
+        "kind": {"enum": ["plain", "su_key"],
+                 "description": "su_key: the value names an SU header key"}
+      },
+      "allOf": [
+        {"if": {"properties": {"units": {"const": "s"}}, "required": ["units"]},
+         "then": {"properties": {"type": {"enum": ["float", "floats"]}}}},
+        {"if": {"properties": {"kind": {"const": "su_key"}}, "required": ["kind"]},
+         "then": {"properties": {"type": {"const": "str"}}}}
+      ]
+    }
+  }
+}

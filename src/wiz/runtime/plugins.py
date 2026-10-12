@@ -9,7 +9,8 @@ group (see README, "Writing a plugin"):
 The entry point names either a Python module, whose import registers modules
 with @register_module, or a callable (`"mypkg.wiz_modules:register"`) that
 registers them when called; a Module subclass is registered directly.
-load_modules() loads the built-in modules and then every plugin, once. A
+load_modules() loads the built-in modules, then every plugin, then the
+external-program adapters (wiz.adapters), once. A
 plugin that fails to load is skipped with a warning naming it and the error;
 modules it registered before failing are unregistered again.
 """
@@ -37,6 +38,9 @@ def load_modules(reload: bool = False) -> None:
     _loaded = True
     for ep in metadata.entry_points(group=ENTRY_POINT_GROUP):
         load_plugin(ep)
+    from ..adapters import load_adapters
+
+    load_adapters()
 
 
 def plugin_source(ep) -> str:

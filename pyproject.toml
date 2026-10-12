@@ -7,7 +7,7 @@ name = "wiz"
 version = "0.3.0"
 description = "Seismic processing framework built around the wiz trace format"
 requires-python = ">=3.10"
-dependencies = ["numpy>=1.24"]
+dependencies = ["numpy>=1.24", "pyyaml>=6"]
 
 [project.optional-dependencies]
 lsp = ["pygls>=2.1,<3"]
@@ -18,6 +18,9 @@ wiz = "wiz.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"wiz.adapters" = ["descriptors/*.yaml"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

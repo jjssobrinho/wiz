@@ -133,6 +133,20 @@ def su_attribute_specs(fields) -> dict:
     return out
 
 
+def decode_headers(h, names) -> dict:
+    """wiz columns {name: array} for some fields of structured SU header records:
+    scalars applied to coordinates and elevations, the wiz type for the rest."""
+    cols = {}
+    for n in names:
+        if n in COORD_FIELDS:
+            cols[n] = apply_scalar(h[n], h["scalco"])
+        elif n in ELEV_FIELDS:
+            cols[n] = apply_scalar(h[n], h["scalel"])
+        else:
+            cols[n] = np.asarray(h[n]).astype(DTYPES[wiz_type(n)])
+    return cols
+
+
 class SuLayout:
     """What an SU file holds, from its size and first trace header only.
 
@@ -206,18 +220,9 @@ class SuFile:
         """Attribute schema {name: spec} of the converted headers."""
         return su_attribute_specs(self.fields)
 
-
     def convert(self, h, names=None) -> dict:
         """Convert structured SU header records to wiz columns."""
-        cols = {}
-        for n in self.fields if names is None else names:
-            if n in COORD_FIELDS:
-                cols[n] = apply_scalar(h[n], h["scalco"])
-            elif n in ELEV_FIELDS:
-                cols[n] = apply_scalar(h[n], h["scalel"])
-            else:
-                cols[n] = np.asarray(h[n]).astype(DTYPES[wiz_type(n)])
-        return cols
+        return decode_headers(h, self.fields if names is None else names)
 
     def columns(self, names, chunk: int = 20000) -> dict:
         """Full converted columns for some fields, read in one chunked pass."""
