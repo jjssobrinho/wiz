@@ -707,3 +707,41 @@ def test_cli_dry_run_shows_table_rows(tmp_path, capsys):
             "        time=800.0 scale=2.0 taper=0.0\n") in out
     from wiz.cli import module_reference
     assert "(table `gain`: one row per line)" in module_reference([Gain])
+
+
+def test_module_table_wraps_help_under_the_third_column():
+    from wiz.cli import module_table
+
+    class Short(Module):
+        """Short help."""
+        name = "short"
+        _source = "builtin"
+
+    class Wordy(Module):
+        """A rather long help text that has to be wrapped over several lines of the listing."""
+        name = "a_long_module_name"
+        _source = "builtin"
+        actions = ("add", "delete")
+
+        def behavior(self):
+            return "1:1"
+
+    lines = module_table([Short, Wordy], width=80).splitlines()
+    indent = len("a_long_module_name  builtin  ")
+    assert lines[0] == "short               builtin  1:1"
+    assert lines[1] == " " * indent + "Short help."
+    assert lines[2] == "a_long_module_name  builtin  1:1*  add|delete"
+    help_lines = lines[3:-2]
+    assert len(help_lines) > 1 and all(len(l) <= 80 for l in help_lines)
+    assert all(l.startswith(" " * indent) and l[indent] != " " for l in help_lines)
+    assert " ".join(l.strip() for l in help_lines) == Wordy.__doc__
+    assert lines[-2:] == ["", "* behavior depends on parameters (see: wiz modules NAME)"]
+    # not a terminal: one line per module, help last (greppable), no footnote
+    flat = module_table([Short, Wordy]).splitlines()
+    assert len(flat) == 2
+    assert flat[0].split()[:3] == ["short", "builtin", "1:1"] and flat[0].endswith("Short help.")
+    assert flat[1].startswith("a_long_module_name  builtin  1:1 (param-dependent)  add|delete  ")
+    assert flat[1].endswith(Wordy.__doc__)
+    assert flat[0].index("Short help.") == flat[1].index(Wordy.__doc__)   # help column aligned
+    # a very narrow terminal still gives the help 40 columns
+    assert all(len(l) <= indent + 40 for l in module_table([Wordy], width=20).splitlines())

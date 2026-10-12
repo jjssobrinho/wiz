@@ -5,7 +5,9 @@ import argparse
 import json
 import logging
 import os
+import shutil
 import sys
+
 import textwrap
 import warnings
 from pathlib import Path
@@ -197,13 +199,42 @@ def _modules(args) -> None:
     if not classes:
         print("no modules registered")
         return
-    rows = [(c.name, module_source(c),
-             c.trace_behavior + (" (param-dependent)" if c.behavior_is_param_dependent()
-                                 else ""), "|".join(c.actions), c.describe()["help"])
-            for c in classes]
+    width = shutil.get_terminal_size().columns if sys.stdout.isatty() else None
+    print(module_table(classes, width), end="")
+
+
+def module_table(classes, width: int | None = None) -> str:
+    """The `wiz modules` listing: name, source, behavior, actions and help.
+
+    width None (output is not a terminal): one line per module, help last, so
+    the output greps well. Otherwise each module's help goes on the lines below
+    it, wrapped to width and indented to the third column (behavior), and
+    param-dependent behaviors are marked with '*' and a footnote.
+    """
+    wrap = width is not None
+    rows = []
+    for c in classes:
+        behavior = c.trace_behavior
+        if c.behavior_is_param_dependent():
+            behavior += "*" if wrap else " (param-dependent)"
+        rows.append((c.name, module_source(c), behavior, "|".join(c.actions),
+                     c.describe()["help"]))
     w = [max(len(r[i]) for r in rows) for i in range(4)]
+    out = []
+    if not wrap:
+        for r in rows:
+            out.append("  ".join(f"{c:<{w[i]}}" for i, c in enumerate(r[:4]))
+                       + f"  {r[4]}".rstrip())
+        return "\n".join(out) + "\n"
+    indent = w[0] + 2 + w[1] + 2
+    line_width = max(width, indent + 40)        # very narrow terminals: let lines run over
     for r in rows:
-        print("  ".join(f"{c:<{w[i]}}" for i, c in enumerate(r[:4])) + f"  {r[4]}".rstrip())
+        out.append("  ".join(f"{c:<{w[i]}}" for i, c in enumerate(r[:4])).rstrip())
+        out += textwrap.wrap(r[4], line_width, initial_indent=" " * indent,
+                             subsequent_indent=" " * indent, break_on_hyphens=False)
+    if any(r[2].endswith("*") for r in rows):
+        out += ["", "* behavior depends on parameters (see: wiz modules NAME)"]
+    return "\n".join(out) + "\n"
 
 
 def _lsp(args) -> None:
