@@ -1,0 +1,15 @@
+# Checked against `sudoc sudipfilt` and su/main/filters/sudipfilt.c.
+# Slopes are dt/dx with dt in seconds in SU, so in wiz they are ms per dx unit.
+# Left out: dt (taken from the stream), d2 (alias of dx), tmpdir.
+program: sudipfilt
+package: su
+help: Dip (slope) filter in the f-k domain, per gather.
+mode: gather
+trace_behavior: "1:1"
+params:
+  - {name: dx, type: float, units: m, help: trace spacing (required unless the d2 attribute is set)}
+  - {name: slopes, type: floats, units: s, default: [0.0], help: "slopes, increasing, in time per dx unit"}
+  - {name: amps, type: floats, default: [1.0], help: amplitudes at the slopes}
+  - {name: bias, type: float, units: s, default: 0.0, help: "slope made horizontal before filtering, in time per dx unit"}
+  - {name: verbose, type: bool, default: false, help: echo information}
+headers_read: [d2]

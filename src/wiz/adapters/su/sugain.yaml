@@ -1,0 +1,33 @@
+# Checked against `sudoc sugain` and su/main/amplitudes/sugain.c.
+# Left out: tmpdir (temporary files of panel=1).
+program: sugain
+package: su
+help: Apply gain (t^tpow, exp(epow*t), AGC, clipping, balancing, scaling); traces with mark != 0 are left alone unless mark=true.
+mode: stream
+trace_behavior: "1:1"
+params:
+  - {name: panel, type: bool, default: false, help: "gain the whole data set the program sees (in a flow: every trace of the run), not trace by trace"}
+  - {name: tpow, type: float, default: 0.0, help: multiply data by t^tpow (t in seconds)}
+  - {name: epow, type: float, default: 0.0, help: "multiply data by exp(epow*t^etpow); epow in 1/s"}
+  - {name: etpow, type: float, default: 1.0, help: exponent of t in the epow gain (only used when epow is nonzero)}
+  - {name: gpow, type: float, default: 1.0, help: take the signed gpow-th power of the scaled data}
+  - {name: agc, type: bool, default: false, help: automatic gain control}
+  - {name: gagc, type: bool, default: false, help: automatic gain control with a gaussian taper}
+  - {name: wagc, type: float, units: s, default: 0.5, help: AGC window (used with agc or gagc)}
+  - {name: trap, type: float, help: zero any value whose magnitude exceeds trap}
+  - {name: clip, type: float, help: clip any value whose magnitude exceeds clip}
+  - {name: pclip, type: float, help: clip any value greater than pclip}
+  - {name: nclip, type: float, help: clip any value less than nclip}
+  - {name: qclip, type: float, default: 1.0, help: clip by this quantile of the absolute values on each trace}
+  - {name: qbal, type: bool, default: false, help: balance traces by qclip and scale}
+  - {name: pbal, type: bool, default: false, help: balance traces by dividing by the rms value}
+  - {name: mbal, type: bool, default: false, help: balance traces by subtracting the mean}
+  - {name: maxbal, type: bool, default: false, help: balance traces by subtracting the max}
+  - {name: scale, type: float, default: 1.0, help: multiply data by an overall scale factor}
+  - {name: norm, type: float, default: 0.0, help: divide data by an overall scale factor}
+  - {name: bias, type: float, default: 0.0, help: bias data by adding an overall value}
+  - {name: jon, type: bool, default: false, help: "Claerbout's choice: tpow=2, gpow=0.5, qclip=0.95"}
+  - {name: vred, type: float, units: m/s, default: 0.0, help: "reducing velocity of the data, used with tpow"}
+  - {name: mark, type: bool, default: false, help: "false: gain only traces with mark=0; true: only traces with mark != 0"}
+  - {name: verbose, type: bool, default: false, help: echo information}
+headers_read: [delrt, mark, offset]

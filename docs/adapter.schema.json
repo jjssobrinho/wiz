@@ -10,6 +10,8 @@
                 "description": "executable name (looked up on PATH, then $CWPROOT/bin or $RSFROOT/bin); also the module name"},
     "package": {"enum": ["su", "madagascar"]},
     "help": {"type": "string"},
+    "review": {"type": "boolean",
+               "description": "a draft (wiz adapter draft-su): never registered until the flag is removed"},
     "mode": {"enum": ["stream", "gather"],
              "description": "stream: one process for the whole flow; gather: one process per gather (Madagascar: gather only)"},
     "trace_behavior": {"enum": ["1:1", "reducing"],
@@ -39,7 +41,7 @@
   "$defs": {
     "identifier": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
     "field": {"type": "string", "pattern": "^\\$?[A-Za-z_][A-Za-z0-9_]*$",
-              "description": "an SU header field, or $param naming a str parameter whose value is one"},
+              "description": "an SU header field, or $param naming a str/strs su_key parameter whose value names it/them"},
     "param": {
       "type": "object",
       "required": ["name", "type"],
@@ -51,17 +53,19 @@
         "default": {},
         "required": {"type": "boolean"},
         "choices": {"type": "array"},
-        "units": {"enum": ["s", "ms", "Hz", "m", "none"],
+        "units": {"enum": ["s", "ms", "Hz", "m", "m/s", "none"],
                   "description": "s: exposed in ms in wiz, converted back to seconds on the command line"},
         "help": {"type": "string"},
         "kind": {"enum": ["plain", "su_key"],
-                 "description": "su_key: the value names an SU header key"}
+                 "description": "su_key: the value names an SU header key (strs: several)"},
+        "table": {"$ref": "#/$defs/identifier",
+                  "description": "column of a table: one row per job-file line, written to the command line row by row (e.g. sunmo tnmo=/vnmo= per cdp)"}
       },
       "allOf": [
         {"if": {"properties": {"units": {"const": "s"}}, "required": ["units"]},
          "then": {"properties": {"type": {"enum": ["float", "floats"]}}}},
         {"if": {"properties": {"kind": {"const": "su_key"}}, "required": ["kind"]},
-         "then": {"properties": {"type": {"const": "str"}}}}
+         "then": {"properties": {"type": {"enum": ["str", "strs"]}}}}
       ]
     }
   }

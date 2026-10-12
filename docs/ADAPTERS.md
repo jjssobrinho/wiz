@@ -7,13 +7,47 @@ modules`, `wiz run --dry-run` and editors treat adapters like built-in modules.
 
 ## Where descriptors come from
 
-* `src/wiz/adapters/descriptors/*.yaml` (built in; none ship yet)
-* every directory in `$WIZ_ADAPTER_PATH` (separated by `:`)
+* every directory in `$WIZ_ADAPTER_PATH` (separated by `:`), searched first
+* the built-in `src/wiz/adapters/su/*.yaml` (and `madagascar/`, empty so far)
+
+The first descriptor of a program wins, so a local descriptor overrides a built-in
+one. A draft (`review: true`) never registers and never shadows another descriptor.
 
 A program's module is registered only if its executable is found: on `PATH`, then
 in `$CWPROOT/bin` (SU) or `$RSFROOT/bin` (Madagascar). `wiz modules --all` also
 lists the adapters that are not available, with the reason. A descriptor that is
 invalid is skipped with a warning and listed there too.
+
+## Built-in SU adapters
+
+| module | mode, behavior | notes |
+|--------|----------------|-------|
+| `sugain` | stream, 1:1 | `wagc` in ms; `panel=true` gains every trace of the run |
+| `sufilter` | stream, 1:1 | `f` in Hz |
+| `sumute` | stream, 1:1 | `tmute`, `tm0`, `twindow` in ms; writes `muts` and `mute` |
+| `sunmo` | stream, 1:1 | `tnmo` in ms; one `tnmo`/`vnmo` row per cdp (see *Tables*) |
+| `sufxdecon` | gather, 1:1 | `taper`, `twlen` in ms |
+| `sudipfilt` | gather, 1:1 | `slopes`, `bias` in ms per `dx` unit |
+| `sushw` | stream, 1:1 | `key` may list several headers; writes them |
+| `sustack` | stream, reducing | writes `nhs`, `tracl`, `offset` (0 unless key=offset) |
+
+Each descriptor's header comment lists the parameters left out (temporary
+directories, files of binary values, `dt`, sustack's `repeat`) and why. The
+values were checked against `sudoc` and the SU source.
+
+## Drafting a descriptor
+
+```bash
+wiz adapter draft-su sukill [-o sukill.yaml] [--force]
+```
+
+This reads the program's self-doc, from `sudoc` or else from the program run with a
+terminal as stdin. It writes a draft with every parameter it finds. Type, default,
+units (`s`, `Hz`) and `kind: su_key` are guessed, the original self-doc line is a
+comment above each parameter, and guesses to check are marked `# TODO`. The
+headers come from the self-doc's "Trace header fields" lines. The draft carries
+`review: true`, which keeps it unregistered (`wiz modules --all` lists it as a
+draft) until someone has checked it and removed the flag.
 
 ## Descriptor
 
@@ -32,8 +66,21 @@ headers_written: ["$key"]   # SU fields it writes: only these are read back
 ```
 
 Parameter keys: `name`, `type` (`int float str bool ints floats strs`), `default`,
-`required`, `choices`, `units` (`s ms Hz m none`), `help`, `kind` (`plain`, or
-`su_key` for a parameter naming an SU header key; its choices are the SU keys).
+`required`, `choices` (for lists: each item), `units` (`s ms Hz m m/s none`), `help`,
+`kind` (`plain`, or `su_key` for a `str`/`strs` parameter naming SU header keys;
+its choices are the SU keys) and `table`. Top-level `review: true` marks a draft.
+A `$param` in `headers_read`/`headers_written` names the header(s) a `str` or
+`strs` parameter holds (`sushw key=fldr,ep` writes both).
+
+* **Tables.** Parameters with the same `table:` name are the columns of a table,
+  given one row per line in a job file (the module line is the first row). On the
+  command line they are written row by row, e.g. `sunmo`:
+
+  ```
+  sunmo cdp=100,200 tnmo=0,1000 vnmo=1500,2000
+      tnmo=0,1200 vnmo=1600,2500
+  ```
+  runs `sunmo cdp=100,200 tnmo=0,1 vnmo=1500,2000 tnmo=0,1.2 vnmo=1600,2500`.
 
 * **Units.** A parameter in seconds (`units: s`) is shown and given in **ms**, like
   every time in wiz: its default is converted and its help says ms. wiz converts

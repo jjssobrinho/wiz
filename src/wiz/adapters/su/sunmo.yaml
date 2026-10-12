@@ -1,0 +1,19 @@
+# Checked against `sudoc sunmo` and su/main/stretching_moveout_resamp/sunmo.c.
+# Left out: voutfile (a side output file). Velocity functions per cdp are a
+# table: one row (tnmo=, vnmo=) per cdp, in the order of cdp=; the program
+# checks that the counts agree.
+program: sunmo
+package: su
+help: NMO for a velocity function of time, or of time and cdp (one tnmo/vnmo row per cdp).
+mode: stream
+trace_behavior: "1:1"
+params:
+  - {name: cdp, type: ints, help: cdps for which the velocity rows are given (one row per cdp)}
+  - {name: tnmo, type: floats, units: s, table: velocity, help: "NMO times of vnmo, increasing (default: 0)"}
+  - {name: vnmo, type: floats, units: m/s, table: velocity, help: "NMO velocities at the times tnmo (default: 1500)"}
+  - {name: smute, type: float, default: 1.5, help: samples with an NMO stretch above smute are zeroed}
+  - {name: lmute, type: int, default: 25, help: "length of the linear ramp of the stretch mute, in samples"}
+  - {name: sscale, type: bool, default: true, help: divide output samples by the NMO stretch factor}
+  - {name: invert, type: bool, default: false, help: (approximate) inverse NMO}
+  - {name: upward, type: bool, default: false, help: scan upward to find the first sample to kill}
+headers_read: [delrt, offset, cdp, scalel]

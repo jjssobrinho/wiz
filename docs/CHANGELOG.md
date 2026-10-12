@@ -20,6 +20,17 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
   The run log also gets debug messages (command lines, program stderr), which the
   terminal does not show.
 - New dependency: PyYAML.
+- Built-in SU adapters (`src/wiz/adapters/su/`): sugain, sufilter, sumute, sunmo
+  (stream, 1:1), sufxdecon, sudipfilt (gather, 1:1), sushw (stream, 1:1, writes
+  its `key=` headers) and sustack (reducing). Each was checked against `sudoc` and
+  the SU source, and is tested to match the program run directly.
+- `wiz adapter draft-su PROGRAM`: drafts a descriptor from an SU self-doc, marked
+  `review: true` (never registered until the flag is removed).
+- Descriptors: `table:` parameters (one row per job line, written row by row, e.g.
+  sunmo's tnmo/vnmo per cdp), `strs` su_key parameters as `$param` headers,
+  units `m/s`. `$WIZ_ADAPTER_PATH` is searched before the built-in descriptors, so
+  it can override them.
+- `Param(choices=...)` on list types checks each item.
 
 ### Datasets
 - The `wiz run` history entry written by `out` records `log`: the absolute path of

@@ -337,8 +337,11 @@ class Param:
             if not isinstance(value, str):
                 fail(f"expected a string, got {value!r}")
 
-        if self.choices is not None and value not in self.choices:
-            fail(f"{value!r} is not one of {list(self.choices)}")
+        if self.choices is not None:
+            bad = ([v for v in value if v not in self.choices] if t in _LIST_TYPES
+                   else [value] if value not in self.choices else [])
+            if bad:
+                fail(f"{bad[0]!r} is not one of {list(self.choices)}")
         return value
 
 

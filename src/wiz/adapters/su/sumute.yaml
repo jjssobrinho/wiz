@@ -1,0 +1,21 @@
+# Checked against `sudoc sumute` and su/main/windowing_sorting_muting/sumute.c.
+# Left out: nmute, xfile, tfile, twfile (binary files of times in seconds).
+# The program writes muts (mode 0) or mute (mode 1) in ms; both are declared,
+# so the other one comes back as it was sent (rounded to whole ms).
+program: sumute
+package: su
+help: Mute above (or below) a polygonal curve of time against the key header (offset by default), or around a line or hyperbola.
+mode: stream
+trace_behavior: "1:1"
+params:
+  - {name: xmute, type: floats, help: "positions of the mute curve, in units of the key header"}
+  - {name: tmute, type: floats, units: s, help: "times of the mute curve at xmute (modes 2-3: mute zone length)"}
+  - {name: hmute, type: str, kind: su_key, help: header holding the mute time of each trace (instead of xmute/tmute)}
+  - {name: key, type: str, kind: su_key, default: offset, help: header giving the position along the mute curve}
+  - {name: ntaper, type: int, default: 0, help: "length of the sine-squared taper before the mute, in samples"}
+  - {name: mode, type: int, default: 0, choices: [0, 1, 2, 3, 4], help: "0 mute above the curve; 1 below; 2 around a line of velocity linvel; 3 around a hyperbola of velocity linvel; 4 around the curve, widths twindow"}
+  - {name: linvel, type: float, units: m/s, default: 330.0, help: velocity of the line or hyperbola (modes 2 and 3)}
+  - {name: tm0, type: float, units: s, default: 0.0, help: time shift of the line or hyperbola at key=0 (modes 2 and 3)}
+  - {name: twindow, type: floats, units: s, help: widths of the muted zone (mode 4)}
+headers_read: [delrt, "$key", "$hmute", trid, d1]
+headers_written: [muts, mute]

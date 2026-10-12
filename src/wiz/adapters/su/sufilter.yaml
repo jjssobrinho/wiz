@@ -1,0 +1,11 @@
+# Checked against `sudoc sufilter` and su/main/filters/sufilter.c.
+# Left out: dt (taken from the stream).
+program: sufilter
+package: su
+help: Zero-phase, sine-squared tapered filter given by frequencies and amplitudes (default a bandpass at 10/15/45/50% of Nyquist).
+mode: stream
+trace_behavior: "1:1"
+params:
+  - {name: f, type: floats, units: Hz, help: "filter frequencies (default: 0.10,0.15,0.45,0.50 of the Nyquist frequency)"}
+  - {name: amps, type: floats, help: "amplitudes at the frequencies f (default: 0,1,...,1,0, a bandpass)"}
+  - {name: verbose, type: bool, default: false, help: advisory messages}

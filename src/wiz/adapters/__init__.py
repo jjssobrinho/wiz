@@ -1,10 +1,12 @@
 """External-program adapters: SU and Madagascar programs as flow modules.
 
 Each program is described by a YAML file (docs/adapter.schema.json, docs/ADAPTERS.md).
-Descriptors are read from the built-in descriptors/ directory and from every
-directory in $WIZ_ADAPTER_PATH. A program's module is registered only if its
-executable is found on PATH, or in $CWPROOT/bin (SU) or $RSFROOT/bin
-(Madagascar); the others are listed by `wiz modules --all` with the reason.
+Descriptors are read from every directory in $WIZ_ADAPTER_PATH, then from the
+built-in su/ and madagascar/ directories; the first descriptor of a program wins,
+so a local descriptor overrides a built-in one (a draft never does).
+A program's module is registered only if its executable is found on PATH, or in
+$CWPROOT/bin (SU) or $RSFROOT/bin (Madagascar); the others, and drafts
+(review: true, see draft.py), are listed by `wiz modules --all` with the reason.
 """
 from __future__ import annotations
 
@@ -24,7 +26,7 @@ __all__ = ["AdapterModule", "Unavailable", "UNAVAILABLE", "load_adapters", "find
            "descriptor_dirs"]
 
 log = logging.getLogger("wiz.adapters")
-BUILTIN_DIR = Path(__file__).parent / "descriptors"
+BUILTIN_DIRS = [Path(__file__).parent / "su", Path(__file__).parent / "madagascar"]
 PATH_VAR = "WIZ_ADAPTER_PATH"
 ROOT_VARS = {"su": "CWPROOT", "madagascar": "RSFROOT"}
 
@@ -42,11 +44,9 @@ _registered: set[str] = set()
 
 
 def descriptor_dirs() -> list[Path]:
-    dirs = [BUILTIN_DIR]
-    for d in os.environ.get(PATH_VAR, "").split(os.pathsep):
-        if d:
-            dirs.append(Path(d))
-    return dirs
+    """$WIZ_ADAPTER_PATH directories first (they override), then the built-in ones."""
+    dirs = [Path(d) for d in os.environ.get(PATH_VAR, "").split(os.pathsep) if d]
+    return dirs + list(BUILTIN_DIRS)
 
 
 def find_executable(d: Descriptor) -> tuple[str | None, str]:
@@ -80,6 +80,8 @@ def load_adapters() -> None:
             continue
         for path in sorted(directory.glob("*.yaml")):
             _load_one(path, seen)
+    for name in _registered:            # a draft of a program described elsewhere
+        UNAVAILABLE.pop(name, None)
 
 
 def _load_one(path: Path, seen: dict[str, str]) -> None:
@@ -90,8 +92,13 @@ def _load_one(path: Path, seen: dict[str, str]) -> None:
         UNAVAILABLE[path.stem] = Unavailable(path.stem, None, str(path), str(e))
         return
     if d.program in seen:
-        log.warning("adapter descriptor %s skipped: %s is already described by %s",
-                    path, d.program, seen[d.program])
+        log.debug("adapter descriptor %s not used: %s is described by %s",
+                  path, d.program, seen[d.program])
+        return
+    if d.review:                        # never registered, never shadows another
+        UNAVAILABLE.setdefault(d.program, Unavailable(
+            d.program, d.package, str(path),
+            "draft descriptor (review: true): check it, then remove the flag"))
         return
     seen[d.program] = str(path)
     exe, reason = find_executable(d)

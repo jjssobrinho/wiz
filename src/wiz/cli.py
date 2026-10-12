@@ -1,4 +1,5 @@
-"""Command line entry point:  wiz info | upgrade | su2wiz | wiz2su | run | attr | list | modules | lsp"""
+"""Command line entry point:  wiz info | upgrade | su2wiz | wiz2su | run | attr | list | modules |
+adapter | lsp"""
 from __future__ import annotations
 
 import argparse
@@ -253,6 +254,14 @@ def module_table(classes, width: int | None = None) -> str:
     return "\n".join(out) + "\n"
 
 
+def _adapter_draft_su(args) -> None:
+    from .adapters.draft import write_draft
+
+    path = write_draft(args.program, args.output, force=args.force)
+    print(f"{path}: draft descriptor for {args.program} (review: true). Check it against "
+          f"the self-doc and the source, then remove `review: true`; see docs/ADAPTERS.md.")
+
+
 def _lsp(args) -> None:
     try:
         from .lsp.server import main as serve
@@ -395,6 +404,15 @@ def main(argv=None) -> int:
                    help="also list adapters whose program is not installed, with the reason")
 
     s.set_defaults(func=_modules)
+
+    s = sub.add_parser("adapter", help="external-program adapters (see docs/ADAPTERS.md)")
+    asub = s.add_subparsers(dest="adapter_cmd", required=True)
+    a = asub.add_parser("draft-su", help="draft a descriptor from an SU program's self-doc "
+                                         "(marked review: true, not registered until checked)")
+    a.add_argument("program")
+    a.add_argument("-o", "--output", help="output file (default: PROGRAM.yaml)")
+    a.add_argument("--force", action="store_true", help="replace an existing output file")
+    a.set_defaults(func=_adapter_draft_su)
 
     s = sub.add_parser("lsp", help="language server for job files (stdio; pip install wiz[lsp])")
     s.add_argument("--stdio", action="store_true",

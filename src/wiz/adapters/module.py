@@ -67,23 +67,41 @@ class AdapterModule(Module):
         return self.descriptor.program
 
     def command(self) -> list[str]:
+        """The program's command line: parameters set in the job only, in
+        descriptor order; a table's columns are written row by row
+        (tnmo=.. vnmo=.. tnmo=.. vnmo=..), each row's values once."""
         d = self.descriptor
         args = [self.executable]
+        done: set[str] = set()
         for spec in d.params:
-            if spec.name in self.given and self.values.get(spec.name) is not None:
-                args.append(f"{spec.name}={command_value(self.values[spec.name], spec, d.package)}")
+            if spec.name in done or spec.name not in self.given:
+                continue
+            if spec.table is None:
+                if self.values.get(spec.name) is not None:
+                    args.append(f"{spec.name}="
+                                f"{command_value(self.values[spec.name], spec, d.package)}")
+                continue
+            cols = [c for c in d.params if c.table == spec.table and c.name in self.given]
+            done.update(c.name for c in cols)
+            for row in range(len(self.values[spec.name])):
+                for c in cols:
+                    v = self.values[c.name][row]
+                    if v is not None:
+                        args.append(f"{c.name}={command_value(v, c, d.package)}")
         return args
 
     def _fields(self, items) -> list[str]:
-        """Header field names with $param references resolved (unset ones skipped)."""
+        """Header field names with $param references resolved: a list value
+        names several fields, an unset parameter none."""
         out = []
         for f in items:
+            names = [f]
             if f.startswith("$"):
-                f = self.values.get(f[1:])
-                if f is None:
-                    continue
-            if f not in out:
-                out.append(f)
+                v = self.values.get(f[1:])
+                names = [] if v is None else v if isinstance(v, list) else [v]
+            for n in names:
+                if n not in out:
+                    out.append(n)
         return out
 
     # -- validation -----------------------------------------------------------

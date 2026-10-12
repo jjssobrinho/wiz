@@ -31,6 +31,7 @@ wiz run job.job [--dry-run]             # run a job file (see below)
 wiz modules [NAME] [--markdown]         # list modules, describe one (JSON), or print the reference
 wiz modules --json                      # every module's descriptor (docs/descriptor.schema.json)
 wiz modules --all                       # ... plus adapters whose program is not installed
+wiz adapter draft-su sukill             # draft an adapter descriptor from an SU self-doc
 wiz lsp                                 # language server for job files (see Editor support)
 
 # headers only: nothing below reads or rewrites traces
@@ -363,8 +364,10 @@ language-servers = ["wiz"]
 ## External programs (SU, Madagascar)
 
 SU and Madagascar programs run as modules through adapters: one YAML descriptor
-per program, read from `$WIZ_ADAPTER_PATH` and registered when the program is
-installed. See [docs/ADAPTERS.md](docs/ADAPTERS.md).
+per program, registered when the program is installed. wiz ships descriptors for
+`sugain`, `sufilter`, `sumute`, `sunmo`, `sufxdecon`, `sudipfilt`, `sushw` and
+`sustack`; more can be added through `$WIZ_ADAPTER_PATH`, and `wiz adapter draft-su`
+drafts one from an SU self-doc. See [docs/ADAPTERS.md](docs/ADAPTERS.md).
 
 ## Writing a plugin
 

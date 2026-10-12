@@ -19,7 +19,7 @@ PACKAGES = ("su", "madagascar")
 MODES = ("stream", "gather")
 BEHAVIORS = ("1:1", "reducing")
 PARAM_TYPES = ("int", "float", "str", "bool", "ints", "floats", "strs")
-UNITS = ("s", "ms", "Hz", "m", "none")
+UNITS = ("s", "ms", "Hz", "m", "m/s", "none")
 KINDS = ("plain", "su_key")
 ADAPTER_PARAMS = ("vector", "out")      # added to every adapter module
 RESERVED = frozenset(ADAPTER_PARAMS) | {"drop", "base_dir"}
@@ -27,9 +27,10 @@ WIZ_ID_FIELDS = ("unass0", "unass1")    # carry wiz_id through SU programs
 NOT_WRITABLE = frozenset(DATASET_FIELDS) | set(WIZ_ID_FIELDS)
 
 _TOP_KEYS = {"program", "package", "help", "mode", "trace_behavior", "params",
-             "headers_read", "headers_written", "axis2"}
+             "headers_read", "headers_written", "axis2", "review"}
 _REQUIRED_TOP = ("program", "package", "help", "mode", "trace_behavior")
-_PARAM_KEYS = {"name", "type", "default", "required", "choices", "units", "help", "kind"}
+_PARAM_KEYS = {"name", "type", "default", "required", "choices", "units", "help", "kind",
+               "table"}
 
 
 class DescriptorError(WizError):
@@ -46,6 +47,7 @@ class ParamSpec:
     units: str = "none"
     help: str = ""
     kind: str = "plain"
+    table: str | None = None
 
     @property
     def seconds(self) -> bool:
@@ -62,7 +64,7 @@ class ParamSpec:
         if self.kind == "su_key":
             choices = tuple(sorted(SU_KEYS))
         return Param(self.name, self.type, default=default, required=self.required,
-                     choices=choices, units=units, help=help)
+                     choices=choices, units=units, help=help, table=self.table)
 
 
 @dataclass(frozen=True)
@@ -83,6 +85,7 @@ class Descriptor:
     headers_read: tuple[str, ...] = ()
     headers_written: tuple[str, ...] = ()
     axis2: Axis2 = field(default_factory=Axis2)
+    review: bool = False        # a draft (wiz adapter draft-su): never registered
     path: str | None = None
 
     def spec(self, name: str) -> ParamSpec | None:
@@ -134,6 +137,8 @@ def parse_descriptor(data, where: str = "descriptor") -> Descriptor:
             fail(f"{k} must be one of {list(allowed)}, got {data[k]!r}")
     if not isinstance(data["help"], str):
         fail("help must be a string")
+    if not isinstance(data.get("review", False), bool):
+        fail("review must be true or false")
 
     params = tuple(_param(p, i, fail) for i, p in enumerate(data.get("params") or []))
     names = [p.name for p in params]
@@ -152,9 +157,10 @@ def parse_descriptor(data, where: str = "descriptor") -> Descriptor:
                 p = by_name.get(f[1:])
                 if p is None:
                     fail(f"{key}: {f!r} refers to an unknown parameter")
-                if p.type != "str":
-                    fail(f"{key}: {f!r} refers to parameter {p.name!r} of type {p.type}, "
-                         f"expected a str (kind: su_key) parameter")
+                if p.type not in ("str", "strs") or p.table is not None:
+                    fail(f"{key}: {f!r} refers to parameter {p.name!r} of type {p.type}"
+                         f"{' (a table column)' if p.table else ''}, expected a str or "
+                         f"strs parameter with kind: su_key")
             elif f not in SU_KEYS:
                 fail(f"{key}: {f!r} is not an SU header field")
             elif key == "headers_written" and f in NOT_WRITABLE:
@@ -179,7 +185,8 @@ def parse_descriptor(data, where: str = "descriptor") -> Descriptor:
     return Descriptor(program=program, package=data["package"], help=data["help"],
                       mode=data["mode"], trace_behavior=data["trace_behavior"],
                       params=params, headers_read=headers_read,
-                      headers_written=headers_written, axis2=axis2, path=where)
+                      headers_written=headers_written, axis2=axis2,
+                      review=data.get("review", False), path=where)
 
 
 def _param(p, i: int, fail) -> ParamSpec:
@@ -204,10 +211,16 @@ def _param(p, i: int, fail) -> ParamSpec:
     if kind not in KINDS:
         fail(f"{where}: kind must be one of {list(KINDS)}, got {kind!r}")
     if kind == "su_key":
-        if p["type"] != "str":
-            fail(f"{where}: kind su_key needs type str")
-        if p.get("default") is not None and p["default"] not in SU_KEYS:
-            fail(f"{where}: default {p['default']!r} is not an SU header field")
+        if p["type"] not in ("str", "strs"):
+            fail(f"{where}: kind su_key needs type str or strs")
+        default = p.get("default")
+        for k in (default if isinstance(default, list) else
+                  str(default).split(",") if default is not None else []):
+            if k not in SU_KEYS:
+                fail(f"{where}: default {k!r} is not an SU header field")
+    table = p.get("table")
+    if table is not None and (not isinstance(table, str) or not table.isidentifier()):
+        fail(f"{where}: table must be an identifier, got {table!r}")
     if units == "s" and p["type"] not in ("float", "floats"):
         fail(f"{where}: units s needs type float or floats (values become ms in wiz)")
     choices = p.get("choices")
@@ -216,7 +229,7 @@ def _param(p, i: int, fail) -> ParamSpec:
     spec = ParamSpec(name=name, type=p["type"], default=p.get("default"),
                      required=bool(p.get("required", False)),
                      choices=tuple(choices) if choices is not None else None,
-                     units=units, help=str(p.get("help", "")), kind=kind)
+                     units=units, help=str(p.get("help", "")), kind=kind, table=table)
     try:
         param = spec.to_param()
         if param.default is not None:

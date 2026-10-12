@@ -1,0 +1,15 @@
+# Checked against `sudoc sustack` and su/main/stacking/sustack.c.
+# Left out: repeat, nrepeat (repeated output traces would share a wiz_id).
+# Output traces keep the first input trace's header; nhs, tracl and offset are
+# rewritten (offset 0 unless key=offset).
+program: sustack
+package: su
+help: Stack adjacent traces with the same key header (cdp by default).
+mode: stream
+trace_behavior: reducing
+params:
+  - {name: key, type: str, kind: su_key, default: cdp, help: header to stack on}
+  - {name: normpow, type: float, default: 1.0, help: divide each sample by the number of non-zero values stacked to this power (0 = no division)}
+  - {name: verbose, type: bool, default: false, help: echo information}
+headers_read: ["$key", nhs]
+headers_written: [nhs, tracl, offset]

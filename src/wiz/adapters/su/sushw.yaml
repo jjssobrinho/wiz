@@ -1,0 +1,16 @@
+# Checked against `sudoc sushw` and su/main/headers/sushw.c.
+# Left out: infile (binary header values). Values are raw SU header integers:
+# a coordinate or elevation comes back through scalco/scalel.
+program: sushw
+package: su
+help: "Set header words from the trace number: key = a + b*(i % j) + c*(i / j), i = trace number + d (first trace i=0)."
+mode: stream
+trace_behavior: "1:1"
+params:
+  - {name: key, type: strs, kind: su_key, default: [cdp], help: header words to set (raw SU values; coordinates are scaled by scalco on return)}
+  - {name: a, type: floats, help: "value(s) on the first trace (default: 0)"}
+  - {name: b, type: floats, help: "increment(s) within a group (default: 0)"}
+  - {name: c, type: floats, help: "group increment(s) (default: 0)"}
+  - {name: d, type: ints, help: "trace number shift(s) (default: 0)"}
+  - {name: j, type: ints, help: "number of traces in a group (default: unlimited; 0 means unlimited)"}
+headers_written: ["$key"]
