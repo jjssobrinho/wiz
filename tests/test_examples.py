@@ -66,6 +66,7 @@ def test_marmousi_qc_example(tmp_path, monkeypatch, capsys):
     assert np.all(np.lexsort((off, fldr)) == np.arange(out.ntr))          # really sorted
     h = out.meta["history"][-1]
     assert h["op"] == "wiz run" and h["job"] == str(job.resolve())
+    assert h["log"] == str((tmp_path / "marmousi_qc.log").resolve())
     assert h["flow"][0].startswith(f"in file={REAL_SU} select=")
 
     summary = list(csv.reader((tmp_path / "rms.csv").open()))

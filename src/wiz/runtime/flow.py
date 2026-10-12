@@ -56,6 +56,7 @@ class Flow:
         self.infos: list[StreamInfo] | None = None
         self.stream: StreamInfo | None = None   # after validate(until_line=): the stream there
         self.warnings: list[JobWarning] = []    # from the last validate() (Module.warn)
+        self.log_path: str | None = None        # absolute path of the run log, during run()
         self.header_checks = False
 
     def add(self, module: Module) -> "Flow":
@@ -163,6 +164,7 @@ class Flow:
         preceded by log_header (e.g. the job file text).
         """
         infos = self.validate()
+        self.log_path = str(Path(log_path).resolve()) if log_path is not None else None
         stats = [ModuleStats(m.name, (m.step or 0) + 1, m.behavior()) for m in self.steps]
         handlers = [logging.StreamHandler(sys.stderr)]
         handlers[0].setFormatter(logging.Formatter("%(message)s"))

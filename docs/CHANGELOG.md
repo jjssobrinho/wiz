@@ -5,6 +5,11 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
 
 ## Unreleased
 
+### Datasets
+- The `wiz run` history entry written by `out` records `log`: the absolute path of
+  the run log that created the dataset (`<job>.log`), or `null` when the flow ran
+  without one. An extra history key: the format stays 0.2.
+
 ### `wiz lsp`
 - A language server for job files (language id `wizjob`, `*.job`) over stdio,
   with pygls as the optional extra `wiz[lsp]`. Diagnostics (debounced, static,

@@ -418,7 +418,8 @@ class Out(Module):
     def _history(self) -> dict:
         job = str(Path(self.origin.path).resolve()) if self.origin else None
         mods = self.flow.modules if self.flow else [self]
-        return {"op": "wiz run", "job": job, "flow": [m.job_line() for m in mods],
+        log = self.flow.log_path if self.flow else None
+        return {"op": "wiz run", "job": job, "log": log, "flow": [m.job_line() for m in mods],
                 "step": (self.step or 0) + 1}
 
     def _open(self) -> None:

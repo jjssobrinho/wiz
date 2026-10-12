@@ -130,7 +130,7 @@ Every entry has `time` (ISO 8601, local) and `op`. Entries written so far:
 | `op`       | extra keys | written by |
 |------------|------------|------------|
 | `su2wiz`   | `source` (absolute SU path), `endian` (`little`/`big`) | `wiz su2wiz` |
-| `wiz run`  | `job` (absolute job path, or `null` for flows built in Python), `flow` (every module of the flow, written back in job syntax with defaults), `step` (1-based position of the `out` that wrote the dataset) | `out` |
+| `wiz run`  | `job` (absolute job path, or `null` for flows built in Python), `log` (absolute path of the run log, e.g. `demo.log` next to `demo.job`, or `null` when the flow ran without one), `flow` (every module of the flow, written back in job syntax with defaults), `step` (1-based position of the `out` that wrote the dataset) | `out` |
 | `wiz attr` | `command` (the attributes action in job syntax) | `wiz attr` |
 | `wiz upgrade` | `from` (the previous format version) | `wiz upgrade` |
 

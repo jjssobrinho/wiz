@@ -119,6 +119,7 @@ def test_wiz_identity(tmp_path):
     assert b.sorted_by == ["fldr", "offset"]
     h = b.meta["history"][-1]
     assert h["op"] == "wiz run" and h["job"] is None and h["step"] == 2
+    assert h["log"] is None                     # Flow.run() without a log file
     assert h["flow"] == [f"in file={a.path} chunk=1000",
                          f"out file={tmp_path / 'b.wiz'} overwrite=false", "capture"]
     # sorted input gives real gathers, passed through out unchanged
@@ -317,3 +318,21 @@ def test_wiz_run_end_to_end(tmp_path, capsys):
     assert main(["run", str(job)]) == 1
     err = capsys.readouterr().err
     assert f"{job}:4:10: out: parameter 'file':" in err and "already exists" in err
+
+
+def test_history_records_the_run_log(tmp_path, monkeypatch):
+    a = make_wiz(tmp_path / "a.wiz")
+    (tmp_path / "jobs").mkdir()
+    job = tmp_path / "jobs" / "copy.job"
+    job.write_text(f"in file={a.path}\nout file=../b.wiz\n")
+    monkeypatch.chdir(tmp_path)
+    assert main(["run", "jobs/copy.job"]) == 0              # a relative job path
+    h = wiz.open(tmp_path / "b.wiz").meta["history"][-1]
+    assert h["job"] == str(job.resolve())
+    assert h["log"] == str((tmp_path / "jobs" / "copy.log").resolve())
+    assert (tmp_path / "jobs" / "copy.log").is_file()
+    # a flow run from Python with a log file records it too
+    from wiz.runtime import Flow
+    Flow([In(file=a.path), Out(file=tmp_path / "c.wiz")]).run(log_path="c.log")
+    assert wiz.open(tmp_path / "c.wiz").meta["history"][-1]["log"] == \
+        str((tmp_path / "c.log").resolve())
