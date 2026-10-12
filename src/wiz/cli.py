@@ -348,6 +348,9 @@ def main(argv=None) -> int:
     s.set_defaults(func=_modules)
 
     s = sub.add_parser("lsp", help="language server for job files (stdio; pip install wiz[lsp])")
+    s.add_argument("--stdio", action="store_true",
+                   help="talk LSP over stdin/stdout (the default and only transport; "
+                        "accepted because many editors pass it)")
     s.set_defaults(func=_lsp)
 
     args = p.parse_args(argv)

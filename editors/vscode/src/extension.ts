@@ -4,7 +4,7 @@ import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
 import {
-  LanguageClient, LanguageClientOptions, ServerOptions, State, TransportKind,
+  LanguageClient, LanguageClientOptions, ServerOptions, State,
 } from "vscode-languageclient/node";
 
 import { resolveCommand, shellQuote, wizExecutable } from "./server";
@@ -27,7 +27,10 @@ function showState(text: string, tooltip: string): void {
 
 async function startClient(): Promise<void> {
   const [command, ...args] = serverCommand();
-  const serverOptions: ServerOptions = { command, args, transport: TransportKind.stdio };
+  // No `transport`: with TransportKind.stdio the client appends "--stdio" to the
+  // command line. Without it, an executable is spoken to over stdio as is, so the
+  // server runs exactly as wiz.serverCommand says (and as the smoke test runs it).
+  const serverOptions: ServerOptions = { command, args };
   const clientOptions: LanguageClientOptions = {
     documentSelector: [
       { scheme: "file", language: "wizjob" },

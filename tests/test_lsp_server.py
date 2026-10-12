@@ -38,7 +38,8 @@ async def _session(tmp_path):
     def on_diagnostics(params: T.PublishDiagnosticsParams):
         published.put_nowait(params)
 
-    await client.start_io(sys.executable, "-m", "wiz.cli", "lsp")
+    # "--stdio": what many editors pass (vscode-languageclient with TransportKind.stdio)
+    await client.start_io(sys.executable, "-m", "wiz.cli", "lsp", "--stdio")
     try:
         result = await asyncio.wait_for(client.initialize_async(T.InitializeParams(
             capabilities=T.ClientCapabilities(), root_uri=tmp_path.as_uri())), TIMEOUT)
