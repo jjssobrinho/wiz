@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 
 import numpy as np
 import pytest
@@ -275,6 +276,17 @@ def test_summary_on_stderr_and_log_file(tmp_path, capsys):
     text = log_path.read_text()
     assert "flow done" in text and "test_synth -> test_scale" in text
     assert not logging.getLogger("wiz.flow").handlers
+    # other messages are timestamped; the summary table is not, so its header
+    # lines up with its rows
+    lines = text.splitlines()
+    assert re.match(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d flow: ", lines[0])
+    head = next(i for i, x in enumerate(lines) if "gathers in" in x)
+    assert lines[head].startswith("module ")
+    assert set(lines[head + 1]) == {"-"} and len(lines[head + 1]) == len(lines[head])
+    assert lines[head + 2].startswith("1 test_synth ")
+    assert lines[head].index("seconds") + len("seconds") == len(lines[head + 2])
+    assert lines[-1].startswith("flow done in ")
+    assert sum(set(x) == {"-"} for x in lines) == 1     # no external-program rows
 
 
 def test_progress_is_rate_limited(capsys):

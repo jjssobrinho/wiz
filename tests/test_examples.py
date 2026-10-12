@@ -23,8 +23,8 @@ from wiz.su import SU_KEYS, detect_su, open_su, wiz2su
 EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "marmousi_qc.job"
 REAL_SU = os.environ.get("WIZ_TEST_SU")
 
-# "<step> <name>  <behavior>  gathers_in  gathers_out  traces_in  traces_out  seconds"
-ROW = re.compile(r"^(\d+) (\S+)\s+(\S+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+[\d.]+$")
+# "<step> <name>  <behavior>  <vectors>  gathers_in  gathers_out  traces_in  traces_out  seconds"
+ROW = re.compile(r"^(\d+) (\S+)\s+(\S+)\s+\S+\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+[\d.]+$")
 
 
 def summary_rows(log: str) -> list[tuple]:

@@ -470,6 +470,12 @@ def test_log_file_has_command_line_at_debug(fakes, tmp_path, capsys):
     exe = fakes / "bin" / "sufake_scale"
     assert f"sufake_scale: {exe} factor=2 tmax=0.5" in log
     assert "1 external process" in log
+    # summary: module rows, a rule, then the external-program rows
+    lines = log.splitlines()
+    rule = next(i for i, x in enumerate(lines) if x.startswith("3 out "))
+    assert set(lines[rule + 1]) == {"-"} and len(lines[rule + 1]) == len(lines[rule - 3])
+    assert lines[rule + 2].startswith("2 sufake_scale") and "1 external process" in lines[rule + 2]
+    assert lines[rule + 3].startswith("flow done in ")
     err = capsys.readouterr().err
     assert f"{exe} factor=2" not in err         # debug stays out of the terminal
     assert "1 external process" in err

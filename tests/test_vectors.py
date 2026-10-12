@@ -398,3 +398,23 @@ def test_flow_vector_selection(tmp_path):
     make_su(tmp_path / "a.su")
     with pytest.raises(WizError, match="has no vector\\(s\\) RAW \\(vectors: TRACE\\)"):
         Flow([In(file=tmp_path / "a.su", vectors="RAW")]).validate()
+
+
+def test_summary_counts_vectors_per_step(tmp_path, capsys):
+    """The run summary's vectors column: the count through each step, in->out
+    where a step changed it."""
+    from wiz.modules.traces import Traces
+    make_multi(tmp_path / "m.wiz")
+    flow = Flow([In(file=str(tmp_path / "m.wiz")),
+                 Traces("copy", **{"from": "RAW", "to": "COPY"}),
+                 Qcamp(**{"from": "0", "to": "20", "out": "rms", "vector": "RAW"},
+                       drop=["FILT"]),
+                 Out(file=str(tmp_path / "o.wiz"))])
+    stats = flow.run(progress_interval=1e9)
+    assert [(s.vectors_in, s.vectors_out) for s in stats] == [(0, 2), (2, 3), (3, 2), (2, 2)]
+    lines = capsys.readouterr().err.splitlines()
+    head = next(i for i, x in enumerate(lines) if x.startswith("module "))
+    col = lines[head].index("vectors") + len("vectors")         # right-aligned column
+    cells = [x[:col].split()[-1] for x in lines[head + 2:head + 6]]
+    assert cells == ["2", "2->3", "3->2", "2"]
+    assert sorted(wiz.open(tmp_path / "o.wiz").vectors()) == ["COPY", "RAW"]

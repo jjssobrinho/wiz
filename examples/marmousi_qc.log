@@ -21,11 +21,11 @@ job: /home/jdasilva/projects/wiz/examples/marmousi_qc.job
 2026-10-11 00:08:43 qcamp: rms_wb computed for 4800 traces
 2026-10-11 00:08:43 qcamp: summary of 400 gathers written to /tmp/wizqc/rms.csv
 2026-10-11 00:08:43 out: wrote 4800 traces to /tmp/wizqc/marm_qc.wiz
-2026-10-11 00:08:43 module        behavior  gathers in  gathers out   traces in  traces out   seconds
----------------------------------------------------------------------------------
-1 in+sort     fused              0          400           0        4800     0.049
-3 attributes  1:1              400          400        4800        4800     0.013
-4 qcamp       1:1              400          400        4800        4800     0.043
-5 list        1:1              400          400        4800        4800     0.010
-6 out         1:1              400          400        4800        4800     0.026
+module        behavior  vectors  gathers in  gathers out   traces in  traces out   seconds
+------------------------------------------------------------------------------------------
+1 in+sort     fused           1           0          400           0        4800     0.049
+3 attributes  1:1             1         400          400        4800        4800     0.013
+4 qcamp       1:1             1         400          400        4800        4800     0.043
+5 list        1:1             1         400          400        4800        4800     0.010
+6 out         1:1             1         400          400        4800        4800     0.026
 flow done in 0.198 s

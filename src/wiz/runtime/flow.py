@@ -38,6 +38,8 @@ class ModuleStats:
     name: str
     step: int = 0           # 1-based position of the (first) module in the user's flow
     behavior: str = ""      # 1:1, barrier, fused, ...
+    vectors_in: int = 0     # vectors in the stream entering the step (0 for a source)
+    vectors_out: int = 0    # ... and leaving it (after drop=)
     gathers_in: int = 0
     gathers_out: int = 0
     traces_in: int = 0
@@ -167,13 +169,16 @@ class Flow:
         """
         infos = self.validate()
         self.log_path = str(Path(log_path).resolve()) if log_path is not None else None
-        stats = [ModuleStats(m.name, (m.step or 0) + 1, m.behavior()) for m in self.steps]
+        stats = [ModuleStats(m.name, (m.step or 0) + 1, m.behavior(),
+                             vectors_in=len(infos[i - 1].vectors) if i else 0,
+                             vectors_out=len(infos[i].vectors))
+                 for i, m in enumerate(self.steps)]
         handlers = [logging.StreamHandler(sys.stderr)]
         handlers[0].setFormatter(logging.Formatter("%(message)s"))
         handlers[0].setLevel(logging.INFO)     # debug messages go to the log file only
         if log_path is not None:
             fh = logging.FileHandler(Path(log_path), mode="w")
-            fh.setFormatter(logging.Formatter("%(asctime)s %(message)s", "%Y-%m-%d %H:%M:%S"))
+            fh.setFormatter(_LogFileFormatter("%(asctime)s %(message)s", "%Y-%m-%d %H:%M:%S"))
             if log_header:
                 fh.stream.write(log_header.rstrip("\n") + "\n\n")
             handlers.append(fh)
@@ -292,21 +297,42 @@ class Flow:
     def _summary(self, stats: list[ModuleStats], elapsed: float, ok: bool) -> None:
         w = max(len("module"), *(len(f"{s.step} {s.name}") for s in stats))
         b = max(len("behavior"), *(len(s.behavior) for s in stats))
-        head = (f"{'module':<{w}}  {'behavior':<{b}}  {'gathers in':>10}  {'gathers out':>11}  "
-                f"{'traces in':>10}  {'traces out':>10}  {'seconds':>8}")
+        vec = [_vectors(s) for s in stats]
+        v = max(len("vectors"), *map(len, vec))
+        head = (f"{'module':<{w}}  {'behavior':<{b}}  {'vectors':>{v}}  {'gathers in':>10}  "
+                f"{'gathers out':>11}  {'traces in':>10}  {'traces out':>10}  {'seconds':>8}")
         lines = [head, "-" * len(head)]
-        for s in stats:
-            lines.append(f"{f'{s.step} {s.name}':<{w}}  {s.behavior:<{b}}  {s.gathers_in:>10}  "
-                         f"{s.gathers_out:>11}  {s.traces_in:>10}  {s.traces_out:>10}  "
-                         f"{s.seconds:>8.3f}")
-        for s in stats:
-            if s.processes is not None:
-                lines.append(f"{f'{s.step} {s.name}':<{w}}  {s.processes} external process"
-                             f"{'es' * (s.processes != 1)}, {s.external_seconds:.3f} s inside "
-                             f"them")
+        for s, n in zip(stats, vec):
+            lines.append(f"{f'{s.step} {s.name}':<{w}}  {s.behavior:<{b}}  {n:>{v}}  "
+                         f"{s.gathers_in:>10}  {s.gathers_out:>11}  {s.traces_in:>10}  "
+                         f"{s.traces_out:>10}  {s.seconds:>8.3f}")
+        external = [s for s in stats if s.processes is not None]
+        if external:
+            lines.append("-" * len(head))       # the module rows end here
+        for s in external:
+            lines.append(f"{f'{s.step} {s.name}':<{w}}  {s.processes} external process"
+                         f"{'es' * (s.processes != 1)}, {s.external_seconds:.3f} s inside them")
         status = "done" if ok else "FAILED"
         lines.append(f"flow {status} in {elapsed:.3f} s")
-        log.info("\n".join(lines))
+        log.info("\n".join(lines), extra={"plain": True})   # no timestamp: keeps columns
+
+
+def _vectors(s: ModuleStats) -> str:
+    """The summary's vectors column: the count through a step, 'in->out' when
+    the step changed it (a source shows what it produced)."""
+    if s.vectors_in in (0, s.vectors_out):
+        return str(s.vectors_out)
+    return f"{s.vectors_in}->{s.vectors_out}"
+
+
+class _LogFileFormatter(logging.Formatter):
+    """Timestamped lines, except records logged with extra={"plain": True}
+    (the summary table), whose header must line up with the rows below it."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        if getattr(record, "plain", False):
+            return record.getMessage()
+        return super().format(record)
 
 
 def _msg(e: WizError) -> str:
