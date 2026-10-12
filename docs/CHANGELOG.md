@@ -38,6 +38,14 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
 - `wiz adapter draft-rsf PROGRAM`: drafts a descriptor from Madagascar's Python
   self-doc (rsf.doc), with units guessed for review (`review: true`).
 - Descriptors: `fixed_args` (always passed, not exposed as parameters).
+- `examples/demultiple.job`: SRME demultiple and stack with srme (adapt_l2_local),
+  Madagascar (sfbandpass) and SU (sugain, sunmo, sustack) in one flow, with NMO
+  velocities from the Marmousi-II model. Its test runs when WIZ_TEST_SU and
+  SRME_TEST_PRED are set: it checks the trace counts in the log and the stack's
+  vectors, and opens the stack in SeisVis when SEISVIS_PYTHON (or
+  ~/projects/seismic_view/.venv) is found.
+- README: an *External programs* section (how adapters work, ms units,
+  `vector=`/`out=`, adding a program by draft and review).
 
 ### Datasets
 - The `wiz run` history entry written by `out` records `log`: the absolute path of

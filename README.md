@@ -364,12 +364,85 @@ language-servers = ["wiz"]
 
 ## External programs (SU, Madagascar)
 
-SU and Madagascar programs run as modules through adapters: one YAML descriptor
-per program, registered when the program is installed. wiz ships descriptors for
-`sugain`, `sufilter`, `sumute`, `sunmo`, `sufxdecon`, `sudipfilt`, `sushw`,
-`sustack`, `sfbandpass`, `sffxdecon`, `sfmutter` and `sfagc`. More can be added
-through `$WIZ_ADAPTER_PATH`; `wiz adapter draft-su` and `draft-rsf` draft one from a
-program's self-doc. See [docs/ADAPTERS.md](docs/ADAPTERS.md).
+SU and Madagascar programs run as ordinary modules in a job, next to native
+modules and plugins.
+
+```
+sfbandpass  vector=TRACE flo=3 fhi=60           # Madagascar, one process per gather
+sugain      vector=PRIM tpow=2 out=PRIM_G       # SU, one process for the whole flow
+sunmo       vector=PRIM_G tnmo=0,600,1400 vnmo=1500,1500,1740
+sustack     key=cdp                             # SU, fewer traces out than in
+```
+
+**How adapters work.** Each program is described by a YAML file: its parameters,
+units, the headers it reads and writes, and how it runs. wiz turns the file into a
+module, so `wiz modules`, `wiz run --dry-run` and the editor (completion, hover,
+errors) treat it like any other module. A module is registered only when its
+program is installed: on `PATH`, in `$CWPROOT/bin` (SU) or in `$RSFROOT/bin`
+(Madagascar). `wiz modules --all` also lists the ones that are missing, with the
+reason.
+
+wiz ships descriptors for these programs:
+* SU: `sugain`, `sufilter`, `sumute`, `sunmo`, `sufxdecon`, `sudipfilt`, `sushw`,
+  `sustack`
+* Madagascar: `sfbandpass`, `sffxdecon`, `sfmutter`, `sfagc`
+
+The traces travel through pipes.
+* SU programs get SU traces, with headers converted back from wiz units. Only
+  the headers a program is declared to write are read back.
+* Madagascar programs get each gather as an RSF stream. Axis 2 is the trace
+  index, or a regular attribute such as offset.
+* Every trace's `wiz_id` travels along and is checked on the way back, so a
+  program that drops or reorders traces is caught.
+* A program that fails stops the run, and the error shows its command line and
+  the end of its stderr. The run log records every command line, and the summary
+  shows how many processes each step started and the time spent in them.
+
+**Units: ms, as everywhere in wiz.** Parameters that SU or Madagascar take in
+seconds (`tnmo`, `tmute`, `wagc`, `tp`, ...) are given in milliseconds, and wiz
+converts them on the command line (`sunmo tnmo=0,600` runs `sunmo tnmo=0,0.6`).
+Frequencies are in Hz, distances in m, velocities in m/s. `wiz modules NAME`
+shows each parameter's units.
+
+**Vectors: `vector=` and `out=`.** Every adapter works on one vector: `vector=`
+(default `TRACE`). Its result replaces that vector, or goes to a new one with
+`out=NAME`.
+* With a 1:1 program (every trace comes back), the other vectors pass through
+  unchanged.
+* A reducing program such as `sustack` runs every vector, so they all stay
+  aligned, and `out=` cannot be used. Its attributes come from the program's SU
+  output headers; attributes that are not SU fields are dropped, with a warning.
+
+[examples/demultiple.job](examples/demultiple.job) combines srme, Madagascar and
+SU in one flow.
+
+**Adding a program.** Draft a descriptor from the program's self-doc, review it,
+and put it where wiz looks:
+
+```bash
+wiz adapter draft-su sukill            # from sudoc / the SU self-doc
+wiz adapter draft-rsf sfdip            # from Madagascar's Python self-doc (rsf.doc)
+```
+
+1. The draft (`sukill.yaml`) lists every parameter it found, with its type,
+   default and guessed units. Each line from the self-doc is kept as a comment, and
+   the guesses to check are marked `# TODO`.
+2. Check each one against the self-doc and the source:
+   * units, especially seconds, which become ms in wiz;
+   * the mode: `stream` for trace-by-trace programs, `gather` for ones that work
+     across traces;
+   * the trace behavior (`1:1` or `reducing`);
+   * the headers it writes (SU) or `axis2` (Madagascar).
+
+   Delete what wiz cannot use, such as files and `dt`.
+3. Remove `review: true`. Until then the draft is not registered, and `wiz
+   modules --all` lists it as a draft.
+4. Put the file in a directory on `$WIZ_ADAPTER_PATH` (searched before the
+   built-in descriptors, so it can also override one). `wiz modules NAME` shows the
+   result.
+
+The descriptor format, the SU and RSF conventions and the built-in descriptors'
+decisions are in [docs/ADAPTERS.md](docs/ADAPTERS.md).
 
 ## Writing a plugin
 

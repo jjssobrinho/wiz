@@ -1,8 +1,16 @@
-"""examples/marmousi_qc.job on real data: runs only when WIZ_TEST_SU points to an SU file."""
+"""The example jobs on real data.
+
+examples/marmousi_qc.job runs when WIZ_TEST_SU points to an SU file;
+examples/demultiple.job also needs SRME_TEST_PRED (the SRME prediction of those
+shots), the srme plugin, Madagascar and SU, and is opened in SeisVis when its
+Python is found (SEISVIS_PYTHON).
+"""
 import csv
+import json
 import os
 import re
 import shutil
+import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -89,3 +97,107 @@ def test_marmousi_qc_example(tmp_path, monkeypatch, capsys):
     for name in ("fldr", "tracf", "offset"):
         np.testing.assert_array_equal(su["hdr"][name], out.header(name))
     assert not set(out.attributes()) - SU_KEYS - {"wb_twt", "rms_wb"}
+
+
+# ----------------------------------------------------------------------------
+# examples/demultiple.job: srme + Madagascar + SU on real data
+# ----------------------------------------------------------------------------
+DEMULT = EXAMPLE.parent / "demultiple.job"
+SRME_PRED = os.environ.get("SRME_TEST_PRED")
+SEISVIS_PYTHON = Path(os.environ.get(
+    "SEISVIS_PYTHON", Path.home() / "projects" / "seismic_view" / ".venv" / "bin" / "python"))
+DEMULT_STEPS = ["in+sort", "sfbandpass", "sfbandpass", "adapt_l2_local", "sugain", "sort",
+                "sunmo", "sustack", "out"]
+DEMULT_VECTORS = ["TRACE", "MATCHED", "PRIM", "PRIM_G"]
+
+
+@pytest.fixture(scope="module")
+def demult(tmp_path_factory):
+    """examples/demultiple.job run once on WIZ_TEST_SU + SRME_TEST_PRED (about 40 s)."""
+    if not (REAL_SU and SRME_PRED):
+        pytest.skip("set WIZ_TEST_SU and SRME_TEST_PRED")
+    from wiz.runtime import get_module, load_modules
+    load_modules(reload=True)
+    try:
+        for name in ("adapt_l2_local", "sfbandpass", "sugain", "sunmo", "sustack"):
+            get_module(name)
+    except wiz.WizError as e:
+        pytest.skip(f"needs srme, Madagascar and SU: {e}")
+    tmp = tmp_path_factory.mktemp("demult")
+    job = tmp / "demultiple.job"            # a copy, so the log lands in tmp
+    shutil.copy(DEMULT, job)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("TMP", str(tmp))
+        assert main(["run", str(job)]) == 0
+    tr, _, _ = open_su(REAL_SU)
+    cdp = np.asarray(tr["hdr"]["cdp"])
+    return {"tmp": tmp, "job": job, "ntr": len(tr),
+            "nshots": len(np.unique(np.asarray(tr["hdr"]["fldr"]))),
+            "ncdp": len(np.unique(cdp)), "log": (tmp / "demultiple.log").read_text()}
+
+
+def test_demultiple_trace_counts(demult):
+    rows = summary_rows(demult["log"])
+    assert [r[1] for r in rows] == DEMULT_STEPS
+    by_step = dict(zip(DEMULT_STEPS[:5] + ["sort2", "sunmo", "sustack", "out"], rows))
+    ntr, nshots, ncdp = demult["ntr"], demult["nshots"], demult["ncdp"]
+    assert by_step["in+sort"][2:] == (0, nshots, 0, ntr)                # source
+    for prev, row in zip(rows, rows[1:]):
+        assert row[2] == prev[3] and row[4] == prev[5], (prev, row)     # in == upstream out
+    for name in ("sfbandpass", "adapt_l2_local", "sugain", "sunmo", "out"):
+        row = by_step[name]
+        assert row[3] == row[2] and row[5] == row[4], row               # 1:1
+    # the second sort is a barrier: same traces, regrouped into one gather per CDP
+    assert by_step["sort2"][2:] == (nshots, ncdp, ntr, ntr)
+    # sustack reduces every CDP gather to one trace
+    assert by_step["sustack"][2:] == (ncdp, ncdp, ntr, ncdp)
+    assert by_step["out"][4:] == (ncdp, ncdp)
+    # seconds on the command line, ms in the job; one sustack process per vector
+    assert "sunmo tnmo=0,0.6,0.8,1,1.4,1.8,2.2,2.6,3 vnmo=1500," in demult["log"]
+    assert re.search(r"^\d+ sustack\s+4 external processes", demult["log"], re.M)
+    assert re.search(r"^\d+ sfbandpass\s+%d external processes" % nshots, demult["log"], re.M)
+
+
+def test_demultiple_stack(demult):
+    out = wiz.open(demult["tmp"] / "demult_stack.wiz")
+    ncdp = demult["ncdp"]
+    assert out.ntr == ncdp and out.sorted_by == ["cdp"]
+    # reducing rules: every vector was stacked along (MODEL was dropped before)
+    assert list(out.vectors()) == DEMULT_VECTORS
+    cdp = np.asarray(out.header("cdp"))
+    assert np.all(np.diff(cdp) > 0)                                     # one trace per CDP
+    nhs = np.asarray(out.header("nhs"))
+    assert nhs.sum() == demult["ntr"] and nhs.min() >= 1                # fold adds up
+    np.testing.assert_array_equal(out.header("offset"), 0)              # sustack key=cdp
+    assert len(np.unique(out.header("wiz_id"))) == ncdp                 # first trace's id
+    assert not set(out.attributes()) - SU_KEYS                          # SU fields only
+    for v in DEMULT_VECTORS:
+        a = np.asarray(out.vector(v))
+        assert np.all(np.isfinite(a)) and np.any(a != 0), v
+    assert out.meta["history"][-1]["job"] == str(demult["job"].resolve())
+
+
+def test_demultiple_stack_opens_in_seisvis(demult):
+    if not SEISVIS_PYTHON.exists():
+        pytest.skip(f"no SeisVis Python at {SEISVIS_PYTHON} (set SEISVIS_PYTHON)")
+    script = (
+        "import json, sys\n"
+        "import numpy as np\n"
+        "from pathlib import Path\n"
+        "from seisvis.io.loader import load_dataset\n"
+        "ds = load_dataset(Path(sys.argv[1]))\n"
+        "names = ds.vector_backend.names()\n"
+        "block = ds.vector_backend.open('PRIM_G').read(np.arange(ds.n_traces), 0, ds.n_samples)\n"
+        "print(json.dumps({'ntr': ds.n_traces, 'nt': ds.n_samples, 'dt': ds.sample_interval_ms,\n"
+        "                  'vectors': list(names), 'rms': float(np.sqrt(np.mean(block ** 2)))}))\n")
+    r = subprocess.run([str(SEISVIS_PYTHON), "-c", script,
+                        str(demult["tmp"] / "demult_stack.wiz")],
+                       capture_output=True, text=True, timeout=300, cwd=demult["tmp"],
+                       env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
+    assert r.returncode == 0, r.stderr[-2000:]
+    got = json.loads(r.stdout.strip().splitlines()[-1])
+    out = wiz.open(demult["tmp"] / "demult_stack.wiz")
+    assert (got["ntr"], got["nt"], got["dt"]) == (out.ntr, out.nt, out.dt)
+    assert got["vectors"] == DEMULT_VECTORS
+    expected = float(np.sqrt(np.mean(np.asarray(out.vector("PRIM_G"), np.float64) ** 2)))
+    assert got["rms"] == pytest.approx(expected, rel=1e-5)

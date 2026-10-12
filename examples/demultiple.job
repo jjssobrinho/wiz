@@ -1,0 +1,24 @@
+# SRME demultiple and stack with srme, Madagascar and SU in one flow.
+#
+#   WIZ_TEST_SU=/data/marm_shots.su SRME_TEST_PRED=/data/prediction.su TMP=/tmp/demult \
+#       wiz run examples/demultiple.job
+#
+# Reads the shots with the SRME multiple prediction (same traces, matched by
+# fldr/tracf) as vector MODEL, band-limits both with sfbandpass, adapts the
+# model to the data with local L2 matching filters (srme plugin) and keeps the
+# primaries, applies a t^2 gain (sugain) and stacks them after NMO (sunmo,
+# sustack). sunmo's velocities are RMS velocities of the Marmousi-II model
+# (marmousi_ii_vp_vh2p2), averaged over the CMP range: times in ms, m/s.
+# sustack reduces every vector of the stream; only PRIM_G gets NMO.
+
+in              file=$WIZ_TEST_SU merge=vec($SRME_TEST_PRED, TRACE, MODEL) match=fldr,tracf
+sort            keys=fldr,offset
+sfbandpass      vector=TRACE flo=3 fhi=60
+sfbandpass      vector=MODEL flo=3 fhi=60
+adapt_l2_local  model=MODEL out=MATCHED primaries=PRIM drop=MODEL
+sugain          vector=PRIM tpow=2 out=PRIM_G
+sort            keys=cdp,offset
+sunmo           vector=PRIM_G tnmo=0,600,800,1000,1400,1800,2200,2600,3000
+                vnmo=1500,1500,1625,1650,1740,1860,2030,2280,2350
+sustack         vector=PRIM_G key=cdp
+out             file=$TMP/demult_stack.wiz
