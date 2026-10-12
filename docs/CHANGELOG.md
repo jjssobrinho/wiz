@@ -3,14 +3,22 @@
 Package versions (this file) and the on-disk format version (`wiz_version` in
 `meta.json`) are numbered independently; see *Versioning* in [SPEC.md](SPEC.md).
 
-## Unreleased
+## 0.4.0
+
+External programs (SU, Madagascar) as flow modules, and a language server for job
+files. Writes **format 0.2**; reads 0.1 and 0.2.
+
+### Breaking
+- Job files: an indented line always continues the module above it; a module starts
+  at column 1. A job that indents module lines must start them at column 1 (the
+  error says so).
 
 ### External-program adapters
 - `wiz.adapters`: run SU and Madagascar programs as flow modules, each described by
   a YAML file (docs/ADAPTERS.md, docs/adapter.schema.json), read from
   `$WIZ_ADAPTER_PATH`. A module is registered only when its program is found on
   PATH, or in `$CWPROOT/bin` / `$RSFROOT/bin`. `wiz modules --all` lists the others
-  with the reason. No descriptors ship yet.
+  with the reason.
 - SU programs run in stream mode (one process, concurrent writer and reader
   threads) or gather mode. wiz_id travels in unass0/unass1 and is checked on
   return. Only declared headers are read back. Parameters in seconds are given in
@@ -118,9 +126,7 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
 
 ### Job files
 - A module no longer has to fit on one line: it starts on a line at column 1 and
-  every following indented line continues it. **Breaking:** an indented line now
-  always continues the module above; a job with indented module lines must start
-  them at column 1 (the error says so).
+  every following indented line continues it (see *Breaking*).
 - Table parameters (`Param(..., table="name")`) for values that vary, e.g. with
   time: each line of the module's block is one row; every column converts to a
   list with one value per row. Rows are checked for missing required columns and

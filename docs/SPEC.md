@@ -15,7 +15,7 @@ package. The two are numbered independently:
 | package | writes format | reads formats |
 |---------|---------------|---------------|
 | 0.1.0, 0.2.0 | 0.1 | 0.x |
-| 0.3.0 | 0.2 | 0.1 (read-only), 0.2 |
+| 0.3.0, 0.4.0 | 0.2 | 0.1 (read-only), 0.2 |
 
 ## Dataset layout
 

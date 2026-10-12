@@ -6,8 +6,9 @@ without rewriting the data. A dataset can hold several named sample arrays
 (*vectors*, e.g. `TRACE`, `RAW`, `FILT`) sharing the same headers. Format details: [docs/SPEC.md](docs/SPEC.md);
 changes: [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
-Status (wiz 0.3.0, writing format 0.2): named vectors, SU conversion, a streaming flow runtime driven by
-job files, and the modules `in`, `out`, `sort`, `attributes`, `traces`, `list` and `qcamp`.
+Status (wiz 0.4.0, writing format 0.2): named vectors, SU conversion, a streaming flow runtime driven by
+job files, and the modules `in`, `out`, `sort`, `attributes`, `traces`, `list` and `qcamp`,
+plus SU and Madagascar programs as modules (see *External programs*).
 Datasets written by wiz 0.2.0 (format 0.1) open read-only; `wiz upgrade` migrates them.
 
 ## Install

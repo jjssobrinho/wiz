@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wiz"
-version = "0.3.0"
+version = "0.4.0"
 description = "Seismic processing framework built around the wiz trace format"
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.24", "pyyaml>=6"]
