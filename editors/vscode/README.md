@@ -7,9 +7,10 @@ A thin VS Code extension for wiz job files (`*.job`, language id `wizjob`):
   (`list`, `range`, `vec`, `sqrt`, ...);
 * diagnostics, completion and hover from the wiz language server (`wiz lsp`):
   all language logic lives in the Python server, the extension only starts it;
-* commands **wiz: Dry run job** and **wiz: Run job** (also in the editor title
-  bar and context menu) that run `wiz run [--dry-run] <file>` in an integrated
-  terminal from the job's folder; **wiz: Restart language server**;
+* commands **wiz: Dry run job** (`Ctrl+Alt+D` in a job file) and **wiz: Run job**
+  (also in the editor title bar and context menu) that run
+  `wiz run [--dry-run] <file>` in an integrated terminal from the job's folder;
+  **wiz: Restart language server**;
 * a status bar item showing the server state (starting, running, stopped);
   click it for the server's output.
 
