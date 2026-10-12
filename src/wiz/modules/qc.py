@@ -17,9 +17,9 @@ class Qcamp(Module):
     """RMS amplitude between two times per trace, stored as a new attribute."""
     name = "qcamp"
     params = (
-        Param("from", "expr", required=True,
+        Param("from", "expr", required=True, units="ms",
               help="window start in ms: a number, attribute or expression"),
-        Param("to", "expr", required=True, help="window end in ms (inclusive)"),
+        Param("to", "expr", required=True, units="ms", help="window end in ms (inclusive)"),
         Param("out", "str", required=True, help="name of the new f32 attribute"),
         Param("vector", "vector", default="TRACE", help="the vector to measure"),
         Param("summary", "path",

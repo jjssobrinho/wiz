@@ -30,9 +30,17 @@ Each converts to a list with one value per row (in file order).
 
 Module.describe() returns a JSON-serializable descriptor of the module; it is
 the single source of truth for documentation, editor completion and adapters.
+Its shape is fixed by docs/descriptor.schema.json (`wiz modules --json` prints
+the descriptors of every registered module).
+
+Static validation: Flow.validate(static=True) sets self.static before calling
+validate(). A module must then not read trace samples or compare header values
+(e.g. between datasets); reading meta.json, header schemas and file layouts is
+fine. Editors run static validation on every change.
 """
 from __future__ import annotations
 
+import copy
 import difflib
 import logging
 import numbers
@@ -42,6 +50,7 @@ from typing import Any, ClassVar, Iterable
 
 from ..dataset import WizError, is_vector_name
 from ..expr import Expr, ExprError
+from ..select import FUNCTIONS as SELECTOR_FUNCTIONS
 from ..select import Selector, SelectorError, parse_selectors
 from .errors import Origin, ParamError
 from .gather import Gather, StreamInfo
@@ -105,6 +114,7 @@ class Param:
               Python; converts to None (overriding a default)
     suffix    vectors only: items may carry a ':suffix'
     common    accepted by every module (declared once in COMMON_PARAMS)
+    units     units of the value, e.g. "ms" (documentation and editors only)
     """
     name: str
     type: str
@@ -118,6 +128,7 @@ class Param:
     allow_none: bool = False
     suffix: bool = False
     common: bool = False
+    units: str | None = None
 
     def __post_init__(self):
         if not self.name.isidentifier():
@@ -142,13 +153,21 @@ class Param:
         return self.actions is None or action in self.actions
 
     def describe(self) -> dict:
-        return {"name": self.name, "type": self.type, "default": self.default,
+        """JSON-serializable descriptor ($defs/param in docs/descriptor.schema.json).
+
+        functions: for selector parameters, the selector functions and their
+        arguments; None for other types.
+        """
+        return {"name": self.name, "type": self.type, "default": _jsonable(self.default),
                 "required": self.required,
-                "choices": list(self.choices) if self.choices is not None else None,
+                "choices": _jsonable(self.choices),
+                "units": self.units,
                 "help": self.help,
                 "actions": list(self.actions) if self.actions is not None else None,
                 "multiple": self.multiple, "table": self.table,
-                "allow_none": self.allow_none, "suffix": self.suffix, "common": self.common}
+                "allow_none": self.allow_none, "suffix": self.suffix, "common": self.common,
+                "functions": (copy.deepcopy(SELECTOR_FUNCTIONS) if self.type == "selector"
+                              else None)}
 
     def convert_all(self, value, module: str = "?", base_dir=None):
         """convert(), applied to each occurrence (multiple=True) or row (table=).
@@ -339,6 +358,7 @@ class Module:
     flow = None
     step: int | None = None
     base_dir = None
+    static: bool = False        # set by Flow.validate(static=True); see the module docstring
 
     def __init__(self, action: str | None = None, /, *, base_dir=None, **values):
         self.action: str | None = None
@@ -409,9 +429,17 @@ class Module:
     # -- description ----------------------------------------------------------
     @classmethod
     def describe(cls) -> dict:
+        """JSON-serializable descriptor ($defs/module in docs/descriptor.schema.json).
+
+        params lists every parameter; for modules with actions, action_params
+        lists, per action, the parameters that action takes (in declaration order).
+        """
+        params = cls.all_params()
         return {"name": cls.name, "help": cls._help_text(),
                 "actions": list(cls.actions),
-                "params": [p.describe() for p in cls.all_params()],
+                "params": [p.describe() for p in params],
+                "action_params": {a: [p.describe() for p in params if p.applies_to(a)]
+                                  for a in cls.actions},
                 "trace_behavior": cls.trace_behavior,
                 "behavior_param_dependent": cls.behavior_is_param_dependent(),
                 "requires_gathers": cls.requires_gathers,
@@ -585,7 +613,20 @@ COMMON_PARAMS: tuple[Param, ...] = (
 )
 
 
+def _jsonable(v):
+    """A parameter default or choice as plain JSON data (tuples become lists,
+    paths and other objects their text)."""
+    if v is None or isinstance(v, (bool, int, float, str)):
+        return v
+    if isinstance(v, (list, tuple)):
+        return [_jsonable(x) for x in v]
+    if isinstance(v, dict):
+        return {str(k): _jsonable(x) for k, x in v.items()}
+    return str(v)
+
+
 def format_value(v) -> str:
+
     """A configured parameter value written back in job syntax."""
     if isinstance(v, bool):
         text = "true" if v else "false"

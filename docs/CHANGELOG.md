@@ -5,6 +5,26 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
 
 ## Unreleased
 
+### Language-server support
+- `wiz modules --json` prints every registered module's descriptor (built-in and
+  plugin), validated against `docs/descriptor.schema.json`. Parameter descriptors
+  gain `units` (new `Param(units=...)`) and `functions` (for `selector`
+  parameters: `list`/`range` and their arguments). Module descriptors gain
+  `action_params`, the parameters of each action.
+- Every `JobError` from parsing or validation carries `.span` (`wiz.runtime.Span`:
+  line, col, exclusive end_col) of the token at fault, also through `$VAR`
+  expansion. Messages are unchanged. Parsed values (`RawValue`) and steps carry
+  spans of their keys, values, module names and actions.
+- `Flow.validate(static=True)` skips everything that reads samples or compares
+  header values (merge match checks); an SU input is described from its first
+  header (every SU field is listed). Modules see `self.static`.
+  `Flow.validate(until_line=N)` / `Flow.stream_at(N)` stop at the module at line N
+  and give the stream entering it.
+- `wiz.env` next to a job supplies `KEY=VALUE` variables for `$VAR` expansion
+  (literal values; the process environment wins). Used by `load_job()` and so by
+  `wiz run`.
+
+
 ### Plugins
 - Other packages contribute modules through entry points in the `wiz.modules`
   group: a Python module whose import registers modules, a callable, or a Module

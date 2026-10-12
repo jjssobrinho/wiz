@@ -83,7 +83,9 @@ class Fused(Module):
     def validate(self, info: StreamInfo | None) -> StreamInfo:
         self.part_infos = []
         for p in self.parts:
+            p.static = self.static
             try:
+
                 p.check_input(info)
                 info = apply_effects(p, info, p.validate(info))
             except WizError as e:

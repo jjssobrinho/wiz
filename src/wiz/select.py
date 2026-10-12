@@ -18,6 +18,23 @@ from .dataset import WizError
 
 KINDS = ("list", "range")
 
+# The selector functions and their arguments, for descriptors (Param.describe)
+# and editors. Argument types: "attribute" (a name) or "number".
+FUNCTIONS: list[dict] = [
+    {"name": "list", "signature": "list(key, v1, v2, ...)",
+     "help": "value is one of v1, v2, ...",
+     "args": [{"name": "key", "type": "attribute", "optional": False, "variadic": False},
+              {"name": "values", "type": "number", "optional": False, "variadic": True}]},
+    {"name": "range", "signature": "range(key, min, max[, step])",
+     "help": "min <= value <= max, and (value - min) % step == 0",
+     "args": [{"name": "key", "type": "attribute", "optional": False, "variadic": False},
+              {"name": "min", "type": "number", "optional": False, "variadic": False},
+              {"name": "max", "type": "number", "optional": False, "variadic": False},
+              {"name": "step", "type": "number", "optional": True, "variadic": False}]},
+]
+assert tuple(f["name"] for f in FUNCTIONS) == KINDS
+
+
 
 class SelectorError(WizError):
     """Invalid selector. offset: 0-based char position in the source text."""

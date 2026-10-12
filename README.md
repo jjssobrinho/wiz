@@ -29,6 +29,7 @@ wiz upgrade old.wiz                     # migrate a format 0.1 dataset in place
 
 wiz run job.job [--dry-run]             # run a job file (see below)
 wiz modules [NAME] [--markdown]         # list modules, describe one (JSON), or print the reference
+wiz modules --json                      # every module's descriptor (docs/descriptor.schema.json)
 
 # headers only: nothing below reads or rewrites traces
 wiz list marm.wiz keys=fldr,offset,wb_twt select="list(fldr, 1, 2)"
@@ -106,6 +107,15 @@ WIZ_TEST_SU=/data/marm.su TMP=/tmp/qc wiz run examples/marmousi_qc.job
 * `$VAR` and `${VAR}` are replaced by environment variables before tokenizing
   (not inside comments); `$$` is a literal `$`; an undefined variable is an error.
   Quote values whose variables may contain spaces: `file="$TMP/out.wiz"`.
+* Variables can also come from a file named `wiz.env` next to the job: one
+  `KEY=VALUE` per line, `#` starts a comment line. Values are taken literally (no
+  quotes removed, no `$` expanded). A variable set in the process environment wins
+  over the same name in `wiz.env`:
+  ```
+  # wiz.env
+  DATA=/projects/marmousi/data
+  TMP=/scratch/wiz
+  ```
 * Relative paths are resolved against the job file's directory.
 * `expr` values are safe arithmetic over attributes: numbers, attribute names,
   `+ - * / ** %`, comparisons (true = 1), and `sqrt abs exp log sin cos tan arctan2
@@ -284,6 +294,19 @@ Flow([In(file="marm.wiz"), Sort(keys="cdp,-offset"), Out(file="cdp.wiz")]).run()
 load_job("demo.job").run(log_path="demo.log")
 ```
 
+For editors and other tools:
+
+```python
+flow = load_job("demo.job")
+flow.validate(static=True)     # every check that reads no samples and compares no
+                               # header values (reads meta.json and SU layouts only)
+flow.stream_at(12)             # StreamInfo entering the module at line 12 (None: the
+                               # source); later modules are not validated
+```
+
+Every `JobError` has `.span` (line, col, end_col; end exclusive): the value for a
+bad value, the key for an unknown key, the module name for a module-level problem.
+
 ## Writing a plugin
 
 Other packages can add modules. Declare an entry point in the `wiz.modules` group
@@ -327,7 +350,14 @@ class Gain(Module):
         yield g
 ```
 
+A module's `validate()` must check `self.static`: when it is true (editors run
+`Flow.validate(static=True)` on every change), it must not read trace samples or
+compare header values, e.g. between datasets. Reading `meta.json`, header schemas
+and file layouts is fine. Give parameters `help=` and, where they have them,
+`units=`: both appear in the module's descriptor (`wiz modules NAME`).
+
 `wiz run` and `wiz modules` load the built-in modules and then every installed
+
 plugin. Each module's source package shows up as a column in `wiz modules`
 (`builtin` for wiz's own) and as `"source"` in its JSON description. A plugin that
 fails to import (a missing dependency, a module name already taken) does not

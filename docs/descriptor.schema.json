@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "wiz module descriptors",
+  "description": "Output of `wiz modules --json`: the descriptor (Module.describe()) of every registered module, built-in and plugin. $defs/module is one descriptor, as printed by `wiz modules NAME`.",
+  "type": "object",
+  "required": ["wiz_version", "modules"],
+  "additionalProperties": false,
+  "properties": {
+    "wiz_version": {"type": "string", "description": "version of the wiz package"},
+    "modules": {"type": "array", "items": {"$ref": "#/$defs/module"}}
+  },
+  "$defs": {
+    "identifier": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+    "module": {
+      "type": "object",
+      "required": ["name", "help", "actions", "params", "action_params", "trace_behavior",
+                   "behavior_param_dependent", "requires_gathers", "is_source", "source"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"$ref": "#/$defs/identifier"},
+        "help": {"type": "string"},
+        "actions": {"type": "array", "items": {"$ref": "#/$defs/identifier"},
+                    "description": "job syntax `MODULE ACTION key=value ...`; empty if the module takes no action"},
+        "params": {"type": "array", "items": {"$ref": "#/$defs/param"},
+                   "description": "every parameter, including those every module accepts (common)"},
+        "action_params": {
+          "type": "object",
+          "description": "for each action, the parameters it takes; empty if the module has no actions",
+          "propertyNames": {"$ref": "#/$defs/identifier"},
+          "additionalProperties": {"type": "array", "items": {"$ref": "#/$defs/param"}}
+        },
+        "trace_behavior": {"enum": ["1:1", "reducing", "generating", "barrier"]},
+        "behavior_param_dependent": {"type": "boolean"},
+        "requires_gathers": {"type": "boolean"},
+        "is_source": {"type": "boolean"},
+        "source": {"type": "string", "minLength": 1,
+                   "description": "'builtin', or the plugin distribution the module comes from"}
+      }
+    },
+    "param": {
+      "type": "object",
+      "required": ["name", "type", "default", "required", "choices", "units", "help", "actions",
+                   "multiple", "table", "allow_none", "suffix", "common", "functions"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"$ref": "#/$defs/identifier"},
+        "type": {"enum": ["int", "float", "str", "bool", "ints", "floats", "strs", "keys",
+                          "expr", "selector", "path", "vector", "vectors"]},
+        "default": {"description": "default value as Python would give it (JSON data), or null"},
+        "required": {"type": "boolean"},
+        "choices": {"type": ["array", "null"]},
+        "units": {"type": ["string", "null"]},
+        "help": {"type": "string"},
+        "actions": {"type": ["array", "null"], "items": {"$ref": "#/$defs/identifier"},
+                    "description": "actions this parameter applies to; null: all"},
+        "multiple": {"type": "boolean"},
+        "table": {"oneOf": [{"$ref": "#/$defs/identifier"}, {"type": "null"}]},
+        "allow_none": {"type": "boolean"},
+        "suffix": {"type": "boolean"},
+        "common": {"type": "boolean"},
+        "functions": {
+          "oneOf": [{"type": "null"},
+                    {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/function"}}]
+        }
+      },
+      "if": {"properties": {"type": {"const": "selector"}}},
+      "then": {"properties": {"functions": {"type": "array"}}},
+      "else": {"properties": {"functions": {"type": "null"}}}
+    },
+    "function": {
+      "type": "object",
+      "required": ["name", "signature", "help", "args"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"$ref": "#/$defs/identifier"},
+        "signature": {"type": "string"},
+        "help": {"type": "string"},
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "type", "optional", "variadic"],
+            "additionalProperties": false,
+            "properties": {
+              "name": {"$ref": "#/$defs/identifier"},
+              "type": {"enum": ["attribute", "number"]},
+              "optional": {"type": "boolean"},
+              "variadic": {"type": "boolean"}
+            }
+          }
+        }
+      }
+    }
+  }
+}

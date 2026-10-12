@@ -8,6 +8,11 @@ time spent inside that module, excluding its neighbours.
 
 Before validation the planner (see planner.py) may rewrite the user's modules
 into fewer steps, e.g. fusing `in` + `sort`; flow.steps is what actually runs.
+
+Static validation (validate(static=True)) does every check that needs no trace
+samples and no comparison of header values between datasets, so editors can run
+it on every change; validate(until_line=N) stops before the module at line N of
+the job file (see stream_at, for context-aware completion).
 """
 from __future__ import annotations
 
@@ -20,7 +25,7 @@ from typing import Iterable, Iterator
 
 from ..dataset import WizError
 from .effects import apply_effects
-from .errors import JobError, ParamError
+from .errors import ParamError
 from .gather import Gather, StreamInfo
 from .module import RUNTIME_BEHAVIORS, Module
 from .planner import plan
@@ -49,6 +54,7 @@ class Flow:
         self.optimize = optimize
         self.steps: list[Module] | None = None
         self.infos: list[StreamInfo] | None = None
+        self.stream: StreamInfo | None = None   # after validate(until_line=): the stream there
 
     def add(self, module: Module) -> "Flow":
         self.modules.append(module)
@@ -60,25 +66,38 @@ class Flow:
         m = getattr(exc, "wiz_module", None) or m
         if m.origin is None:
             return WizError(f"step {(m.step or 0) + 1} ({m.name}): {msg}")
-        line, col = m.origin.locate(exc)
-        return JobError(m.origin.path, line, col, m.name, msg)
+        return m.origin.error(m.name, msg, exc)
 
     # -- validation -----------------------------------------------------------
-    def validate(self) -> list[StreamInfo]:
-        """Plan and validate the whole chain without touching data.
+    def validate(self, static: bool = False, until_line: int | None = None) -> list[StreamInfo]:
+        """Plan and validate the whole chain without touching trace samples.
 
-        Returns the output StreamInfo of each step (one per module when no
-        planner rule fired).
+        static      also skip anything that reads header values (e.g. checking
+                    that merged datasets match trace by trace); reading meta.json,
+                    header schemas and the SU file layout is still done
+        until_line  validate only the modules before the one at this line of the
+                    job file, and store the stream entering it in self.stream
+                    (see stream_at)
+
+        Returns the output StreamInfo of each validated step (one per module
+        when no planner rule fired).
         """
         if not self.modules:
             raise WizError("flow is empty")
+        modules = self.modules
+        if until_line is not None:
+            modules = modules[:self._index_at(until_line)]
         for i, m in enumerate(self.modules):
-            m.flow, m.step = self, i
+            m.flow, m.step, m.static = self, i, static
+            if i >= len(modules):
+                continue
             if i == 0 and not m.is_source:
                 raise self._error(m, "a flow must start with a source module")
             if i > 0 and m.is_source:
                 raise self._error(m, "a source module can only be the first step")
-        self.steps = plan(self.modules) if self.optimize else list(self.modules)
+        self.steps = plan(modules) if self.optimize else list(modules)
+        for m in self.steps:
+            m.static = static           # a fused step passes it on to its parts
         infos: list[StreamInfo] = []
         info: StreamInfo | None = None
         for m in self.steps:
@@ -98,7 +117,32 @@ class Flow:
             infos.append(out)
             info = out
         self.infos = infos
+        self.stream = info
         return infos
+
+    def stream_at(self, line: int, static: bool = True) -> StreamInfo | None:
+        """The stream entering the module at a job-file line (None: the source).
+
+        The module at a line is the one whose block (its line and indented
+        continuation lines) holds it; on a blank or comment line between modules
+        it is the next module, and past the last module the stream is the flow's
+        output. Modules from that one on are not validated, so their errors
+        (e.g. a half-typed line) do not get in the way.
+        """
+        self.validate(static=static, until_line=line)
+        return self.stream
+
+    def _index_at(self, line: int) -> int:
+        """Index of the module at a job-file line (len(modules) past the end)."""
+        for i, m in enumerate(self.modules):
+            o = m.origin
+            if o is None:
+                raise WizError(f"step {i + 1} ({m.name}) was not read from a job file, "
+                               f"so it has no line")
+            if line <= (o.end_line or o.line):
+                return i
+        return len(self.modules)
+
 
     # -- execution ------------------------------------------------------------
     def run(self, log_path=None, progress_interval: float = 2.0,

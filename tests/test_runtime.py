@@ -172,9 +172,11 @@ def test_describe_is_json_serializable():
     assert d["help"].startswith("Multiply samples")
     assert d["actions"] == []
     assert d["params"][0] == {"name": "factor", "type": "float", "default": None,
-                              "required": True, "choices": None, "help": "multiplier",
-                              "actions": None, "multiple": False, "table": None,
-                              "allow_none": False, "suffix": False, "common": False}
+                              "required": True, "choices": None, "units": None,
+                              "help": "multiplier", "actions": None, "multiple": False,
+                              "table": None, "allow_none": False, "suffix": False,
+                              "common": False, "functions": None}
+    assert d["action_params"] == {}
     assert d["params"][-1]["name"] == "drop" and d["params"][-1]["common"] is True
     assert d["params"][-1]["type"] == "vectors"
 

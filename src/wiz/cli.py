@@ -171,11 +171,21 @@ def module_reference(classes) -> str:
     return "\n".join(out).rstrip("\n") + "\n"
 
 
+def module_descriptors(classes) -> dict:
+    """The `wiz modules --json` document (docs/descriptor.schema.json)."""
+    from . import __version__
+
+    return {"wiz_version": __version__, "modules": [c.describe() for c in classes]}
+
+
 def _modules(args) -> None:
     load_modules()
 
     if args.markdown:
         print(module_reference(list_modules()), end="")
+        return
+    if args.json:
+        print(json.dumps(module_descriptors(list_modules()), indent=2))
         return
     if args.name:
         print(json.dumps(get_module(args.name).describe(), indent=2))
@@ -319,6 +329,10 @@ def main(argv=None) -> int:
     s.add_argument("name", nargs="?")
     s.add_argument("--markdown", action="store_true",
                    help="print a Markdown reference of all modules")
+    s.add_argument("--json", action="store_true",
+                   help="print the descriptors of all modules as JSON "
+                        "(schema: docs/descriptor.schema.json)")
+
     s.set_defaults(func=_modules)
 
     args = p.parse_args(argv)

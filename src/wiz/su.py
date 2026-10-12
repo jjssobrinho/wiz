@@ -101,10 +101,8 @@ def remove_scalar(phys, scalar) -> np.ndarray:
 # ----------------------------------------------------------------------------
 # reading SU
 # ----------------------------------------------------------------------------
-def detect_su(path) -> tuple[str, int]:
-    """Return (endian, ns) of an SU file by checking which byte order makes
-    the file size a whole number of traces. Native little-endian wins ties."""
-    path = Path(path)
+def _first_header(path: Path) -> tuple[str, int, bytes, int]:
+    """(endian, ns, first 240 bytes, file size); reads nothing past the first header."""
     size = path.stat().st_size
     with path.open("rb") as f:
         head = f.read(SU_HEADER_BYTES)
@@ -113,9 +111,51 @@ def detect_su(path) -> tuple[str, int]:
     for endian in ("<", ">"):
         ns = int(np.frombuffer(head, dtype=endian + "u2", count=1, offset=114)[0])
         if ns > 0 and size % (SU_HEADER_BYTES + 4 * ns) == 0:
-            return endian, ns
+            return endian, ns, head, size
     raise WizError(f"{path}: file size {size} is not consistent with an SU file in "
                    f"either byte order (variable ns is not supported)")
+
+
+def detect_su(path) -> tuple[str, int]:
+    """Return (endian, ns) of an SU file by checking which byte order makes
+    the file size a whole number of traces. Native little-endian wins ties."""
+    endian, ns, _, _ = _first_header(Path(path))
+    return endian, ns
+
+
+def su_attribute_specs(fields) -> dict:
+    """Attribute schema {name: spec} of SU header fields as wiz stores them."""
+    out = {}
+    for n in fields:
+        out[n] = {"type": wiz_type(n)}
+        if n in TIME_FIELDS:
+            out[n]["units"] = "ms"
+    return out
+
+
+class SuLayout:
+    """What an SU file holds, from its size and first trace header only.
+
+    For static validation: no sample and no other header is read, so ns, dt and
+    delrt are assumed uniform (t0 is the first trace's delrt) and fields lists
+    every SU field (a full read keeps only the core and non-zero ones).
+    """
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self.endian, ns, head, size = _first_header(self.path)
+        h = np.frombuffer(head, dtype=header_dtype(self.endian), count=1)[0]
+        self.ntr = size // (SU_HEADER_BYTES + 4 * ns)
+        self.nt = ns
+        self.dt_us = int(h["dt"])
+        if self.dt_us == 0:
+            raise WizError(f"{path}: dt is 0 in trace header")
+        self.dt = self.dt_us / 1000.0
+        self.t0 = float(h["delrt"])
+        self.fields = [n for n, _ in SU_FIELDS if n not in DATASET_FIELDS]
+
+    def attributes(self) -> dict:
+        return su_attribute_specs(self.fields)
 
 
 def open_su(path) -> tuple[np.memmap, str, int]:
@@ -164,12 +204,8 @@ class SuFile:
 
     def attributes(self) -> dict:
         """Attribute schema {name: spec} of the converted headers."""
-        out = {}
-        for n in self.fields:
-            out[n] = {"type": wiz_type(n)}
-            if n in TIME_FIELDS:
-                out[n]["units"] = "ms"
-        return out
+        return su_attribute_specs(self.fields)
+
 
     def convert(self, h, names=None) -> dict:
         """Convert structured SU header records to wiz columns."""

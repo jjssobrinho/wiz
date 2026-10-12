@@ -13,7 +13,7 @@ from ..runtime import Gather, Module, Param, StreamInfo, register_module
 from ..runtime.errors import ParamError
 from ..select import combined_mask
 from ..sorting import read_ordered, runs, sort_permutation
-from ..su import SU_KEYS, SuFile, encode_su, su_dt_us
+from ..su import SU_KEYS, SuFile, SuLayout, encode_su, su_dt_us
 
 WIZ_ID = {"type": "i64", "hidden": True}
 
@@ -68,9 +68,27 @@ class _SuSource:
         return {DEFAULT_VECTOR: data}, (hdr if headers else {})
 
 
-def open_source(path: Path):
-    """A reader for a wiz dataset (directory) or an SU file: columns() and read()."""
-    return _WizSource(path) if path.is_dir() else _SuSource(path)
+class _SuLayoutSource:
+    """An SU file seen through its layout only (static validation): no columns()
+    or read(), and every SU field is listed as an attribute."""
+
+    def __init__(self, path: Path):
+        lay = SuLayout(path)
+        self.ntr, self.nt, self.dt, self.t0 = lay.ntr, lay.nt, lay.dt, lay.t0
+        self.sort_keys = None
+        self.attributes = {**lay.attributes(), "wiz_id": dict(WIZ_ID)}
+        self.vector_names = [DEFAULT_VECTOR]
+
+
+def open_source(path: Path, static: bool = False):
+    """A reader for a wiz dataset (directory) or an SU file: columns() and read().
+
+    static: describe the source without reading samples or header values (a
+    wiz dataset reads only meta.json, an SU file only its first header).
+    """
+    if path.is_dir():
+        return _WizSource(path)
+    return _SuLayoutSource(path) if static else _SuSource(path)
 
 
 def source_info(src) -> StreamInfo:
@@ -115,7 +133,7 @@ class In(Module):
         Param("select", "selector", multiple=True,
               help="list(key, v1, ...) or range(key, min, max[, step]); several are "
                    "ANDed (repeat select= or separate with ';')"),
-        Param("chunk", "int", default=1000,
+        Param("chunk", "int", default=1000, units="traces",
               help="traces per chunk when the input has no sort order"),
         Param("vectors", "vectors", help="vectors of the dataset to read (default: all)"),
         Param("merge", "str", multiple=True,
@@ -147,7 +165,7 @@ class In(Module):
         if not path.exists():
             self._fail("file", f"{path} does not exist")
         try:
-            self.src = open_source(path)
+            self.src = open_source(path, self.static)
         except WizError as e:
             self._fail("file", str(e))
         self.vec_names = self.values["vectors"] or list(self.src.vector_names)
@@ -166,10 +184,12 @@ class In(Module):
         return out
 
     def _validate_merges(self, out: StreamInfo) -> None:
+        """Static validation checks everything but the match key values."""
         match = self.values["match"] or ["fldr", "tracf"]
         self.require_attributes(out, match, param="match")
-        idx, cols = self._selection(match)
-        self._idx = idx            # reused by generate(): selection is done once
+        if not self.static:
+            idx, cols = self._selection(match)
+            self._idx = idx            # reused by generate(): selection is done once
         for i, text in enumerate(self.values["merge"]):
             try:
                 path_text, source, new = parse_merge(text)
@@ -179,7 +199,7 @@ class In(Module):
             if not path.exists():
                 self._fail("merge", f"{path} does not exist", i)
             try:
-                msrc = open_source(path)
+                msrc = open_source(path, self.static)
             except WizError as e:
                 self._fail("merge", str(e), i)
             label = f"vec({path_text}, {source}, {new})"
@@ -195,7 +215,9 @@ class In(Module):
             if lacking:
                 self._fail("merge", f"{label}: {path_text} has no match key(s) "
                                     f"{', '.join(lacking)} (match={','.join(match)})", i)
-            self._check_match(label, path_text, idx, cols, msrc.columns(match), match, i)
+            if not self.static:
+                self._check_match(label, path_text, idx, cols, msrc.columns(match), match, i)
+
             out.vectors[new] = {"type": "f32"}
             self.merges.append(_Merge(text, path, msrc, source, new))
 
