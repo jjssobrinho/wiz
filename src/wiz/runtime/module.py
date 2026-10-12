@@ -52,7 +52,7 @@ from ..dataset import WizError, is_vector_name
 from ..expr import Expr, ExprError
 from ..select import FUNCTIONS as SELECTOR_FUNCTIONS
 from ..select import Selector, SelectorError, parse_selectors
-from .errors import Origin, ParamError
+from .errors import JobWarning, Origin, ParamError
 from .gather import Gather, StreamInfo
 
 PARAM_TYPES = ("int", "float", "str", "bool", "ints", "floats", "strs", "keys", "expr",
@@ -115,6 +115,9 @@ class Param:
     suffix    vectors only: items may carry a ':suffix'
     common    accepted by every module (declared once in COMMON_PARAMS)
     units     units of the value, e.g. "ms" (documentation and editors only)
+    refers    "attribute" or "vector" for a str parameter naming one that must
+              exist in the stream (editors complete it; types keys, vector and
+              vectors imply it)
     """
     name: str
     type: str
@@ -129,8 +132,12 @@ class Param:
     suffix: bool = False
     common: bool = False
     units: str | None = None
+    refers: str | None = None
 
     def __post_init__(self):
+        if self.refers not in (None, "attribute", "vector"):
+            raise WizError(f"parameter {self.name!r}: refers must be 'attribute', "
+                           f"'vector' or None, got {self.refers!r}")
         if not self.name.isidentifier():
             raise WizError(f"invalid parameter name {self.name!r}")
         if self.type not in PARAM_TYPES:
@@ -166,6 +173,7 @@ class Param:
                 "actions": list(self.actions) if self.actions is not None else None,
                 "multiple": self.multiple, "table": self.table,
                 "allow_none": self.allow_none, "suffix": self.suffix, "common": self.common,
+                "refers": self.refers,
                 "functions": (copy.deepcopy(SELECTOR_FUNCTIONS) if self.type == "selector"
                               else None)}
 
@@ -569,7 +577,23 @@ class Module:
                 raise ParamError(self.name, param, f"parameter {param!r}: {msg}",
                                  at_value=True)
 
+    def warn(self, msg: str, param: str | None = None, at_value: bool = False) -> None:
+        """Report a validation warning, located at param (its value if at_value)
+        or at the module. Collected in flow.warnings; logged if not in a flow."""
+        exc = ParamError(self.name, param, msg, at_value=at_value) if param else None
+        o = self.origin
+        if o is not None:
+            line, col = o.locate(exc)
+            w = JobWarning(self.name, msg, o.path, line, col, o.span(exc), (self.step or 0) + 1)
+        else:
+            w = JobWarning(self.name, msg, step=(self.step or 0) + 1)
+        if self.flow is not None:
+            self.flow.warnings.append(w)
+        else:
+            self.log.warning("%s: warning: %s", self.name, msg)
+
     def require_attributes(self, info: StreamInfo, names: Iterable[str],
+
                            param: str | None = None) -> None:
         """Raise if any of names (leading '-' ignored) is not in the stream.
 

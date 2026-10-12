@@ -1,4 +1,4 @@
-"""Command line entry point:  wiz info | upgrade | su2wiz | wiz2su | run | attr | list | modules"""
+"""Command line entry point:  wiz info | upgrade | su2wiz | wiz2su | run | attr | list | modules | lsp"""
 from __future__ import annotations
 
 import argparse
@@ -77,6 +77,9 @@ def _vector_list(vecs: dict, prev: dict | None) -> str:
 def _dry_run(path: str, flow) -> None:
     infos = flow.validate()
     print(f"{path}: {len(flow.modules)} steps, valid")
+    for w in flow.warnings:
+        print(f"warning: {w}")
+
     rows = []  # (module, info after it, fused step it ends) in the user's order
     for step, info in zip(flow.steps, infos):
         parts = getattr(step, "parts", None)
@@ -201,6 +204,15 @@ def _modules(args) -> None:
     w = [max(len(r[i]) for r in rows) for i in range(4)]
     for r in rows:
         print("  ".join(f"{c:<{w[i]}}" for i, c in enumerate(r[:4])) + f"  {r[4]}".rstrip())
+
+
+def _lsp(args) -> None:
+    try:
+        from .lsp.server import main as serve
+    except ImportError as e:
+        raise WizError(f"the language server needs pygls ({e}); install it with: "
+                       f"pip install 'wiz[lsp]'") from None
+    serve()
 
 
 def _key_values(params, repeatable=()) -> dict:
@@ -335,7 +347,11 @@ def main(argv=None) -> int:
 
     s.set_defaults(func=_modules)
 
+    s = sub.add_parser("lsp", help="language server for job files (stdio; pip install wiz[lsp])")
+    s.set_defaults(func=_lsp)
+
     args = p.parse_args(argv)
+
     _plugin_warnings_to_stderr()
     formatter = warnings.formatwarning
     prefix = f"{args.cmd}: "

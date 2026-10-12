@@ -81,6 +81,10 @@ class StreamInfo:
     vectors     vector name -> spec ({"type": "f32"}); default {"TRACE": ...}
     removed     vector name -> where it left the stream (e.g. "step 3 (qcamp)"),
                 so a later reference can say who removed it
+    origins     attribute or vector name -> where it entered the stream:
+                {"file": path} for an input, else {"module": label, "path": job,
+                "line": n} ("step": n instead of path/line outside job files).
+                Attribute and vector names never collide (lower vs upper case).
     """
     nt: int
     dt: float
@@ -90,6 +94,7 @@ class StreamInfo:
     grouped: bool = False
     vectors: dict[str, dict] = field(default_factory=lambda: {DEFAULT_VECTOR: {"type": "f32"}})
     removed: dict[str, str] = field(default_factory=dict)
+    origins: dict[str, dict] = field(default_factory=dict)
 
     def has(self, name: str) -> bool:
         return name in self.attributes
@@ -114,6 +119,8 @@ class StreamInfo:
         changes.setdefault("attributes", copy.deepcopy(self.attributes))
         changes.setdefault("vectors", copy.deepcopy(self.vectors))
         changes.setdefault("removed", dict(self.removed))
+        changes.setdefault("origins", copy.deepcopy(self.origins))
+
         if self.sort_keys is not None:
             changes.setdefault("sort_keys", list(self.sort_keys))
         return dataclasses.replace(self, **changes)

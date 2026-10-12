@@ -1,8 +1,4 @@
 """Static validation (no samples, no header comparisons) and stopping at a job line."""
-import builtins
-import io
-import pathlib
-
 import numpy as np
 import pytest
 
@@ -10,7 +6,7 @@ import wiz
 from wiz import WizError
 from wiz.job import build_flow, parse_job
 from wiz.runtime import Flow, JobError, Module, StreamInfo, list_modules, load_modules
-from wiz.su import SU_HEADER_BYTES, wiz2su
+from wiz.su import wiz2su
 
 from test_io import make_wiz       # 6 shots x 20 traces, sorted fldr,offset
 
@@ -23,58 +19,6 @@ def modules(*extra):
 def flow_of(text, base, *extra) -> Flow:
     return build_flow(parse_job(text, str(base / "t.job"), {}), str(base / "t.job"),
                       modules(*extra), base_dir=base)
-
-
-class _HeadOnly:
-    """A file that may be read up to its first SU trace header, no further."""
-
-    def __init__(self, f, path):
-        self.f, self.path, self.n = f, path, 0
-
-    def read(self, size=-1):
-        if size is None or size < 0 or self.n + size > SU_HEADER_BYTES:
-            raise AssertionError(f"read past the first SU header of {self.path}")
-        self.n += size
-        return self.f.read(size)
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        self.f.close()
-
-    def close(self):
-        self.f.close()
-
-
-@pytest.fixture
-def no_samples(monkeypatch):
-    """Fail on any memmap, on opening a vector file, and on reading an SU file
-    past its first header. Returns the list of paths opened."""
-    opened = []
-    real_open = builtins.open
-
-    def guarded_open(file, mode="r", *a, **kw):
-        p = pathlib.Path(file) if isinstance(file, (str, pathlib.PurePath)) else None
-        if p is not None:
-            opened.append(p)
-            if p.parent.name == "vectors" or p.name == "traces.f32":
-                raise AssertionError(f"static validation opened vector file {p}")
-            if p.suffix == ".su" and "r" in mode:
-                return _HeadOnly(real_open(file, mode, *a, **kw), p)
-        return real_open(file, mode, *a, **kw)
-
-    def no_memmap(*a, **kw):
-        raise AssertionError(f"static validation memory-mapped {a[0] if a else kw}")
-
-    def path_open(self, mode="r", *a, **kw):
-        return guarded_open(self, mode, *a, **kw)
-
-    monkeypatch.setattr(builtins, "open", guarded_open)
-    monkeypatch.setattr(io, "open", guarded_open)
-    monkeypatch.setattr(pathlib.Path, "open", path_open)
-    monkeypatch.setattr(np, "memmap", no_memmap)
-    return opened
 
 
 @pytest.fixture
@@ -237,3 +181,67 @@ def test_stream_at_needs_job_positions(datasets):
     flow = Flow([In(file=datasets / "a.wiz")])
     with pytest.raises(WizError, match="not read from a job file"):
         flow.stream_at(1)
+
+
+# ----------------------------------------------------------------------------
+# provenance, validation warnings, header checks
+# ----------------------------------------------------------------------------
+def test_origins_record_where_names_entered(datasets):
+    text = ("in file=a.wiz merge=vec(b.wiz, TRACE, B)\n"
+            "attributes add name=x value=1\n"
+            "attributes rename from=offset to=off\n"
+            "traces compute name=Y expr=TRACE*2\n"
+            "traces rename from=Y to=Z drop=B\n"
+            "qcamp from=0 to=10 out=rms vector=Z\n"
+            "attributes add name=x value=2 overwrite=true\n")
+    infos = flow_of(text, datasets).validate(static=True)
+    path = str(datasets / "t.job")
+    end = infos[-1].origins
+    assert end["fldr"] == end["TRACE"] == {"file": str(datasets / "a.wiz")}
+    assert "B" not in end and "Y" not in end and "offset" not in end
+    assert end["off"] == {"module": "attributes rename", "path": path, "line": 3}
+    assert end["Z"] == {"module": "traces rename", "path": path, "line": 5}
+    assert end["rms"] == {"module": "qcamp", "path": path, "line": 6}
+    assert end["x"] == {"module": "attributes add", "path": path, "line": 7}   # overwritten
+    assert infos[0].origins["B"] == {"file": str(datasets / "b.wiz")}
+    assert set(end) == set(infos[-1].attributes) | set(infos[-1].vectors)
+
+
+def test_warnings_are_located(datasets):
+    flow = flow_of("in file=a.wiz\ntraces compute name=Y expr=TRACE*2\nout file=o.su",
+                   datasets)
+    flow.validate(static=True)
+    assert [(w.line, w.col, w.span.end_col) for w in flow.warnings] == [(3, 1, 4), (3, 1, 4)]
+    assert "leaving out: Y" in flow.warnings[0].msg
+    assert str(flow.warnings[1]).startswith(f"{datasets / 't.job'}:3:1: out: attributes not")
+    flow.validate()
+    assert len(flow.warnings) == 2                       # reset, not accumulated
+
+
+def test_empty_selection_needs_header_checks(datasets, request):
+    from wiz.modules import io as io_mod
+    opened = request.getfixturevalue("no_samples")
+    text = "in file=a.wiz select=list(fldr, 99)"
+    flow = flow_of(text, datasets)
+    flow.validate(static=True)
+    assert flow.warnings == []                           # plain static: no header read
+    flow.validate(static=True, header_checks=True)
+    (w,) = flow.warnings
+    assert "matches none of the 120 traces of a.wiz" in w.msg
+    assert (w.line, w.col, w.span.end_col) == (1, 22, 36)
+    io_mod._COLUMN_CACHE.clear()
+    flow.validate(static=True, header_checks=True)
+    assert len(io_mod._COLUMN_CACHE) == 1                # cached by path, mtime and size
+    flow.validate(static=True, header_checks=True)
+    assert len(io_mod._COLUMN_CACHE) == 1
+    flow = flow_of("in file=a.su select=list(fldr, 99)", datasets)
+    flow.validate(static=True, header_checks=True)
+    assert flow.warnings == []                           # SU headers sit between samples
+    assert not any(p.parent.name == "vectors" for p in opened)
+
+
+def test_dry_run_prints_warnings(datasets, capsys):
+    from wiz.cli import main
+    (datasets / "w.job").write_text("in file=a.wiz\nout file=o.su\n")
+    assert main(["run", "--dry-run", str(datasets / "w.job")]) == 0
+    assert "warning: " in capsys.readouterr().out

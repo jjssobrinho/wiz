@@ -28,7 +28,30 @@ def dataset_stream_info(ds: Dataset) -> StreamInfo:
                       sort_keys=sort, grouped=bool(sort), vectors=ds.vectors())
 
 
+_COLUMN_CACHE: dict[tuple, np.ndarray] = {}
+_COLUMN_CACHE_SIZE = 64
+
+
+def header_column(ds: Dataset, name: str) -> np.ndarray:
+    """One header column read into memory (not memory-mapped), cached by the
+    file's path, mtime and size, for checks repeated on every edit."""
+    from ..dataset import DTYPES, _column_path
+
+    spec = ds.meta["attributes"][name]
+    f = _column_path(ds.path, name, spec["type"])
+    st = f.stat()
+    key = (str(f.resolve()), st.st_mtime_ns, st.st_size)
+    col = _COLUMN_CACHE.get(key)
+    if col is None:
+        col = np.fromfile(f, dtype=DTYPES[spec["type"]], count=ds.ntr)
+        if len(_COLUMN_CACHE) >= _COLUMN_CACHE_SIZE:
+            _COLUMN_CACHE.pop(next(iter(_COLUMN_CACHE)))
+        _COLUMN_CACHE[key] = col
+    return col
+
+
 class _WizSource:
+
     def __init__(self, path: Path):
         self.ds = Dataset.open(path)
         self.ntr, self.nt, self.dt, self.t0 = self.ds.ntr, self.ds.nt, self.ds.dt, self.ds.t0
@@ -175,8 +198,10 @@ class In(Module):
                                   f"(vectors: {', '.join(self.src.vector_names)})")
         out = source_info(self.src)
         out.vectors = {v: {"type": "f32"} for v in self.vec_names}
+        out.origins = {n: {"file": str(path)} for n in [*out.attributes, *out.vectors]}
         for s in self.values["select"] or ():
             self.require_attributes(out, [s.key], param="select")
+        self._check_selection()
         self._idx = None
         self.merges: list[_Merge] = []
         if self.values["merge"]:
@@ -219,7 +244,22 @@ class In(Module):
                 self._check_match(label, path_text, idx, cols, msrc.columns(match), match, i)
 
             out.vectors[new] = {"type": "f32"}
+            out.origins[new] = {"file": str(path)}
             self.merges.append(_Merge(text, path, msrc, source, new))
+
+    def _check_selection(self) -> None:
+        """With flow.header_checks (editors): warn if select= matches no trace.
+        Reads only the selector keys' header columns of a wiz dataset; SU files,
+        whose headers lie between the samples, are not checked."""
+        sels = self.values["select"]
+        if not (sels and self.flow is not None and self.flow.header_checks
+                and isinstance(self.src, _WizSource)):
+            return
+        ds = self.src.ds
+        cols = {s.key: header_column(ds, s.key) for s in sels}
+        if not combined_mask(sels, cols, ds.ntr).any():
+            self.warn(f"the selection matches none of the {ds.ntr} traces of {ds.path.name}",
+                      "select", at_value=True)
 
     def _check_match(self, label, name, idx, cols, mcols, match, i) -> None:
         """Match keys must agree at every selected trace (the sort permutes both alike)."""
@@ -343,6 +383,12 @@ class Out(Module):
             self.dt_us = su_dt_us(info.nt, info.dt)
             self.lost = [n for n in self.names if n not in SU_KEYS and n != "wiz_id"]
             self.names = [n for n in self.names if n in SU_KEYS]
+            if self.left_out:
+                self.warn(f"SU holds one vector; writing {self.out_vectors[0]}, leaving "
+                          f"out: {', '.join(self.left_out)}")
+            if self.lost:
+                self.warn(f"attributes not representable in SU are not written: "
+                          f"{', '.join(self.lost)}")
         sort = []
         for k in info.sort_keys or []:  # keep the order prefix that survives the drop
             if k.lstrip("-") not in self.names:

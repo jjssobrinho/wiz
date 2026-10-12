@@ -25,7 +25,7 @@ from typing import Iterable, Iterator
 
 from ..dataset import WizError
 from .effects import apply_effects
-from .errors import ParamError
+from .errors import JobWarning, ParamError
 from .gather import Gather, StreamInfo
 from .module import RUNTIME_BEHAVIORS, Module
 from .planner import plan
@@ -55,6 +55,8 @@ class Flow:
         self.steps: list[Module] | None = None
         self.infos: list[StreamInfo] | None = None
         self.stream: StreamInfo | None = None   # after validate(until_line=): the stream there
+        self.warnings: list[JobWarning] = []    # from the last validate() (Module.warn)
+        self.header_checks = False
 
     def add(self, module: Module) -> "Flow":
         self.modules.append(module)
@@ -69,7 +71,8 @@ class Flow:
         return m.origin.error(m.name, msg, exc)
 
     # -- validation -----------------------------------------------------------
-    def validate(self, static: bool = False, until_line: int | None = None) -> list[StreamInfo]:
+    def validate(self, static: bool = False, until_line: int | None = None,
+                 header_checks: bool = False) -> list[StreamInfo]:
         """Plan and validate the whole chain without touching trace samples.
 
         static      also skip anything that reads header values (e.g. checking
@@ -78,13 +81,19 @@ class Flow:
         until_line  validate only the modules before the one at this line of the
                     job file, and store the stream entering it in self.stream
                     (see stream_at)
+        header_checks  with static: still read the header columns that cheap
+                    checks need (e.g. warning that a selection matches no
+                    traces); never samples
 
         Returns the output StreamInfo of each validated step (one per module
         when no planner rule fired).
         """
         if not self.modules:
             raise WizError("flow is empty")
+        self.warnings = []
+        self.header_checks = header_checks
         modules = self.modules
+
         if until_line is not None:
             modules = modules[:self._index_at(until_line)]
         for i, m in enumerate(self.modules):

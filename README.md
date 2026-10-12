@@ -30,6 +30,7 @@ wiz upgrade old.wiz                     # migrate a format 0.1 dataset in place
 wiz run job.job [--dry-run]             # run a job file (see below)
 wiz modules [NAME] [--markdown]         # list modules, describe one (JSON), or print the reference
 wiz modules --json                      # every module's descriptor (docs/descriptor.schema.json)
+wiz lsp                                 # language server for job files (see Editor support)
 
 # headers only: nothing below reads or rewrites traces
 wiz list marm.wiz keys=fldr,offset,wb_twt select="list(fldr, 1, 2)"
@@ -307,6 +308,54 @@ flow.stream_at(12)             # StreamInfo entering the module at line 12 (None
 Every `JobError` has `.span` (line, col, end_col; end exclusive): the value for a
 bad value, the key for an unknown key, the module name for a module-level problem.
 
+## Editor support
+
+`wiz lsp` is a language server for job files (language id `wizjob`, files `*.job`),
+speaking LSP over stdio. It needs the `lsp` extra: `pip install 'wiz[lsp]'`.
+
+* Diagnostics as you type (300 ms after the last change): every syntax and
+  parameter error, the first validation error, and warnings such as a selection
+  that matches no traces or attributes an SU output cannot hold. Validation is
+  static: no trace sample is read (only `meta.json`, SU layouts and, for
+  `select=`, the selected header columns).
+* Completion: modules (with their required parameters as snippet tab stops, one
+  item per action), parameters not yet used, choices, the vectors and attributes
+  of the stream at that line (including ones created and dropped above it),
+  `list(...)`/`range(...)` selectors, expression functions, paths (datasets and SU
+  files first), and `$` variables from the environment and `wiz.env`. It keeps
+  working on lines with errors.
+* Hover: a module's help and parameters, a parameter's type, default, units and
+  help, and for an attribute or vector its type, units and where it came from
+  (an input file or the line that created it).
+
+Neovim:
+
+```lua
+vim.filetype.add({ extension = { job = "wizjob" } })
+vim.api.nvim_create_autocmd("FileType", {
+  pattern = "wizjob",
+  callback = function(ev)
+    vim.lsp.start({ name = "wiz", cmd = { "wiz", "lsp" },
+                    root_dir = vim.fs.dirname(ev.file) })
+  end,
+})
+```
+
+Helix (`languages.toml`):
+
+```toml
+[language-server.wiz]
+command = "wiz"
+args = ["lsp"]
+
+[[language]]
+name = "wizjob"
+scope = "source.wizjob"
+file-types = ["job"]
+comment-token = "#"
+language-servers = ["wiz"]
+```
+
 ## Writing a plugin
 
 Other packages can add modules. Declare an entry point in the `wiz.modules` group
@@ -350,7 +399,12 @@ class Gain(Module):
         yield g
 ```
 
+`self.warn(msg, param=...)` in `validate()` reports a warning located at that
+parameter (shown by editors and by `wiz run --dry-run`). Attributes and vectors a
+module adds are recorded as coming from it (`StreamInfo.origins`, shown on hover).
+
 A module's `validate()` must check `self.static`: when it is true (editors run
+
 `Flow.validate(static=True)` on every change), it must not read trace samples or
 compare header values, e.g. between datasets. Reading `meta.json`, header schemas
 and file layouts is fine. Give parameters `help=` and, where they have them,

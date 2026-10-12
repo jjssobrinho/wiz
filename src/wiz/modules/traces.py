@@ -46,6 +46,7 @@ class Traces(Module):
         if self.action == "compute":
             self._new_name(info, "name", v["name"])
             out.vectors[v["name"]] = {"type": "f32"}
+            out.origins.pop(v["name"], None)        # new samples, even with the same spec
         elif self.action in ("copy", "rename"):
             if v["to"] != v["from"]:
                 self._new_name(info, "to", v["to"])
@@ -55,6 +56,8 @@ class Traces(Module):
                                if k != v["to"] or v["to"] == v["from"]}
             else:
                 out.vectors[v["to"]] = dict(vecs[v["from"]])
+            if v["to"] != v["from"]:
+                out.origins.pop(v["to"], None)
         else:
             for n in v["names"]:
                 del out.vectors[n]

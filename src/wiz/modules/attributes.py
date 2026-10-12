@@ -65,9 +65,12 @@ class Attributes(Module):
         Param("value", "float", actions=ADD, help="constant value"),
         Param("file", "path", actions=ADD,
               help="two-column text file (key value), interpolated linearly at key="),
-        Param("key", "str", actions=ADD, help="attribute to interpolate file= at"),
+        Param("key", "str", actions=ADD, refers="attribute",
+              help="attribute to interpolate file= at"),
         Param("names", "keys", required=True, actions=DELETE, help="attributes to delete"),
-        Param("from", "str", required=True, actions=RENAME, help="current name"),
+        Param("from", "str", required=True, actions=RENAME, refers="attribute",
+              help="current name"),
+
         Param("to", "str", required=True, actions=RENAME, help="new name"),
         Param("overwrite", "bool", default=False, actions=ADD + RENAME,
               help="replace an existing attribute of the new name"),
@@ -112,6 +115,7 @@ class Attributes(Module):
             if v["units"]:
                 spec["units"] = v["units"]
             out.attributes[v["name"]] = spec
+            out.origins.pop(v["name"], None)        # new values, even with the same spec
             _invalidate_order(out, v["name"])
         elif self.action == "delete":
             for n in v["names"]:

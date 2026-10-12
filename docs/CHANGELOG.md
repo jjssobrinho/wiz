@@ -5,7 +5,25 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
 
 ## Unreleased
 
+### `wiz lsp`
+- A language server for job files (language id `wizjob`, `*.job`) over stdio,
+  with pygls as the optional extra `wiz[lsp]`. Diagnostics (debounced, static,
+  every syntax/parameter error, warnings), context-aware completion (modules with
+  snippets, parameters, choices, vectors and attributes of the stream at the line,
+  selectors, expression functions, paths, `$` variables) and hover (modules,
+  parameters, where an attribute or vector came from). See README, *Editor support*.
+- `StreamInfo.origins`: where each attribute and vector entered the stream (an
+  input file, or a module at a job line).
+- `Module.warn()`: located validation warnings, collected in `Flow.warnings` and
+  printed by `wiz run --dry-run`. `out` warns at validation about what an SU output
+  leaves out.
+- `Flow.validate(static=True, header_checks=True)` also warns when `select=`
+  matches no traces (reads only those header columns of wiz datasets, cached).
+- `Param(refers="attribute" | "vector")` marks str parameters naming an existing
+  attribute or vector (descriptor key `refers`).
+
 ### Language-server support
+
 - `wiz modules --json` prints every registered module's descriptor (built-in and
   plugin), validated against `docs/descriptor.schema.json`. Parameter descriptors
   gain `units` (new `Param(units=...)`) and `functions` (for `selector`

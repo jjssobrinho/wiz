@@ -47,8 +47,27 @@ class JobError(WizError):
         self.span = span if span is not None else Span(line, col, col + 1)
 
 
+@dataclass
+class JobWarning:
+    """A warning from validation (Module.warn), located like a JobError when the
+    module came from a job file (path, line, col and span are None otherwise)."""
+    module: str
+    msg: str
+    path: str | None = None
+    line: int | None = None
+    col: int | None = None
+    span: Span | None = None
+    step: int | None = None     # 1-based position in the flow
+
+    def __str__(self) -> str:
+        if self.path is None:
+            return f"step {self.step} ({self.module}): {self.msg}"
+        return f"{self.path}:{self.line}:{self.col}: {self.module}: {self.msg}"
+
+
 @dataclass(frozen=True)
 class RawValue:
+
     """A key=value as written in a job file, with 1-based positions."""
     text: str
     line: int
