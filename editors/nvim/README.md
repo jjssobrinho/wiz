@@ -36,7 +36,7 @@ require("wiz").setup({ cmd = { vim.fn.expand("~/.venvs/wiz/bin/wiz"), "lsp" } })
 | option         | default           | meaning                                                          |
 |----------------|-------------------|------------------------------------------------------------------|
 | `cmd`          | `{ "wiz", "lsp" }` | command that starts the server; `:WizRun` uses the same `wiz`   |
-| `autocomplete` | `true`            | show the completion menu while typing (`vim.lsp.completion`)     |
+| `autocomplete` | `true`            | show the completion menu while typing (`vim.lsp.completion`); adds `menuone,noinsert` to the buffer's `completeopt` so the menu never overwrites what you type |
 | `semantic_tokens` | `true`         | color names from the server (see below); `false` keeps only `syntax/wizjob.vim` |
 
 The server is registered as `wiz` (`vim.lsp.config("wiz", ...)`), for the
@@ -80,7 +80,7 @@ These are the Neovim 0.11 defaults. The plugin adds no mappings.
 
 | key                   | action                                                  |
 |-----------------------|---------------------------------------------------------|
-| typing                | completion menu opens automatically (`autocomplete`)    |
+| typing                | completion menu opens automatically at each new word and after `= , $ ( { / ; space` (`autocomplete`) |
 | `<C-n>` / `<C-p>`     | next / previous completion item                         |
 | `<C-y>`               | accept the completion (snippets expand; `<Tab>` jumps)  |
 | `<C-e>`               | dismiss the menu                                        |
@@ -90,15 +90,16 @@ These are the Neovim 0.11 defaults. The plugin adds no mappings.
 | `<C-w>d`              | show the diagnostic under the cursor in a float         |
 | `:lua vim.diagnostic.setloclist()` | all diagnostics of the buffer in the location list |
 
-Tip: `vim.opt.completeopt = "menu,menuone,noinsert"` keeps the first item selected
-without inserting it while you type.
+With `autocomplete`, wiz job buffers get `menuone,noinsert` added to
+`completeopt`: the first item is highlighted but not inserted until `<C-y>`.
 
 ## Smoke test
 
 `test/smoke.lua` starts Neovim headless with only this plugin, opens
 `examples/marmousi_qc.job`, waits for the wiz client to attach, checks the
 filetype, ftplugin settings and syntax groups at several positions, and requests
-completion at an empty line (expects `in`). It then opens a small job reading
+completion at an empty line (expects `in`), then types `ex` on an indented
+continuation line and expects the menu to open with `expr=` while the typed `ex` stays. It then opens a small job reading
 `tests/data/v01.wiz` and checks with `vim.inspect_pos()` that a vector name
 carries `@lsp.type.vector.wizjob` and a `drop=` name `@lsp.mod.dropped.wizjob`.
 It exits non-zero on any failure.

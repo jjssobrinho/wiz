@@ -78,6 +78,42 @@ local function run(cmd, dry_run)
   vim.fn.jobstart(argv, { term = true, cwd = vim.fs.dirname(file) })
 end
 
+-- vim.lsp.completion's autotrigger only fires on a typed trigger character, so a
+-- word started after autoindent (a continuation line) or at column 1 never asks.
+-- Also ask when a name character starts a word; the open menu filters the rest.
+local function complete_on_word_start(buf)
+  vim.api.nvim_create_autocmd("InsertCharPre", {
+    group = vim.api.nvim_create_augroup("wiz.complete." .. buf, { clear = true }),
+    buffer = buf,
+    callback = function()
+      if vim.fn.pumvisible() == 1 or not vim.v.char:match("^[%w_]$") then
+        return
+      end
+      local col = vim.fn.col(".")
+      if vim.fn.getline("."):sub(col - 1, col - 1):match("[%w_]") then
+        return
+      end
+      vim.schedule(function()
+        if vim.api.nvim_get_current_buf() == buf and vim.fn.mode() == "i" then
+          vim.lsp.completion.get()
+        end
+      end)
+    end,
+  })
+end
+
+-- With the default 'completeopt' (menu,popup) a menu that opens by itself
+-- inserts its first item over what is being typed; keep the typed text instead.
+local function complete_without_insert(buf)
+  local flags = vim.split(vim.o.completeopt, ",", { trimempty = true })
+  for _, flag in ipairs({ "menuone", "noinsert" }) do
+    if not vim.list_contains(flags, flag) then
+      table.insert(flags, flag)
+    end
+  end
+  vim.bo[buf].completeopt = table.concat(flags, ",")
+end
+
 function M.setup(opts)
   if vim.fn.has("nvim-0.11") == 0 then
     notify_error("Neovim >= 0.11 is required")
@@ -120,6 +156,8 @@ function M.setup(opts)
         local client = vim.lsp.get_client_by_id(args.data.client_id)
         if client and client.name == "wiz" then
           vim.lsp.completion.enable(true, client.id, args.buf, { autotrigger = true })
+          complete_on_word_start(args.buf)
+          complete_without_insert(args.buf)
         end
       end,
     })

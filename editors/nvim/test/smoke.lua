@@ -16,6 +16,8 @@ end
 vim.opt.rtp:prepend(plugin)
 vim.cmd("filetype plugin on")
 vim.cmd("syntax on")
+vim.o.showmode = false -- no "-- INSERT --" or "match 1 of 8" in the output
+vim.opt.shortmess:append("c")
 
 local failures = 0
 local function check(ok, what, detail)
@@ -54,6 +56,42 @@ local function line_of(pattern)
 end
 
 local semantic_tokens
+
+-- Typing a word on an indented continuation line (no trigger character typed:
+-- autoindent put the blanks there) opens the menu with the module's keys. The
+-- keys go through the real event loop (vim.wait does not consume typeahead), so
+-- this polls on a timer and then calls done.
+local function autocomplete_indented(buf, done)
+  local n = vim.api.nvim_buf_line_count(buf)
+  vim.api.nvim_buf_set_lines(buf, n, n, false, { "attributes add name=x", "        " })
+  vim.api.nvim_win_set_cursor(0, { n + 2, 8 })
+  vim.api.nvim_input("Aex")
+  local deadline = vim.uv.now() + TIMEOUT_MS
+  local function poll()
+    local words = {}
+    for _, item in ipairs(vim.fn.complete_info({ "items" }).items or {}) do
+      table.insert(words, item.word)
+    end
+    if (vim.fn.pumvisible() == 0 or #words == 0) and vim.uv.now() < deadline then
+      return vim.defer_fn(poll, 50)
+    end
+    check(vim.list_contains(words, "expr="), "typing on an indented line opens completion with expr=",
+      table.concat(words, ", "))
+    local typed = vim.fn.getline(n + 2)
+    check(typed == "        ex", "the menu does not insert its first item over the typed text", typed)
+    vim.api.nvim_input("<C-e><Esc>")
+    vim.defer_fn(function()
+      vim.api.nvim_buf_set_lines(buf, n, -1, false, {})
+      vim.bo[buf].modified = false
+      local ok, err = xpcall(done, debug.traceback)
+      if not ok then
+        check(false, "smoke test raised", err)
+        finish()
+      end
+    end, 50)
+  end
+  vim.defer_fn(poll, 50)
+end
 
 local function main()
   io.stdout:write(("nvim %s, server: %s lsp\n"):format(tostring(vim.version()), wiz))
@@ -126,8 +164,10 @@ local function main()
   check(completion, "autocomplete LspAttach hook installed")
   check(vim.fn.exists(":WizRun") == 2 and vim.fn.exists(":WizDryRun") == 2, ":WizRun and :WizDryRun exist")
 
-  semantic_tokens()
-  finish()
+  autocomplete_indented(buf, function()
+    semantic_tokens()
+    finish()
+  end)
 end
 
 -- Semantic tokens need a job that validates: read the (read-only) test fixture
