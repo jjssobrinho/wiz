@@ -280,8 +280,27 @@ def _lsp(args) -> None:
     try:
         from .lsp.server import main as serve
     except ImportError as e:
-        raise WizError(f"the language server needs pygls ({e}); install it with: "
-                       f"pip install 'wiz[lsp]'") from None
+        # the lsp extra is only pygls; install it into the Python that runs this wiz
+        raise WizError(f"the language server needs pygls ({e}); install it into this "
+                       f"Python environment with: {sys.executable} -m pip install "
+                       f"'pygls>=2.1,<3'") from None
+    if args.check:
+        from importlib.metadata import version
+
+        from . import __version__
+        print(f"wiz lsp: ok (wiz {__version__}, pygls {version('pygls')}, "
+              f"python {sys.executable})")
+        here = Path(sys.executable).parent / "wiz"
+        on_path = shutil.which("wiz")
+        if not here.exists():
+            print(f"editors: start the server with {sys.executable} -m wiz.cli lsp")
+        elif on_path and Path(on_path).resolve() == here.resolve():
+            print(f"editors: the default command `wiz lsp` works (wiz on PATH is {on_path})")
+        else:
+            what = f"is {on_path}, another install" if on_path else "is not found"
+            print(f"editors: `wiz` on PATH {what}; set the server command to the full "
+                  f"path: {here} lsp")
+        return
     serve()
 
 
@@ -434,7 +453,10 @@ def main(argv=None) -> int:
     a.add_argument("--force", action="store_true", help="replace an existing output file")
     a.set_defaults(func=_adapter_draft_rsf)
 
-    s = sub.add_parser("lsp", help="language server for job files (stdio; pip install wiz[lsp])")
+    s = sub.add_parser("lsp", help="language server for job files (stdio; needs the lsp extra)")
+    s.add_argument("--check", action="store_true",
+                   help="check that the server can start (pygls installed), print the "
+                        "command editors should use, and exit")
     s.add_argument("--stdio", action="store_true",
                    help="talk LSP over stdin/stdout (the default and only transport; "
                         "accepted because many editors pass it)")

@@ -7,8 +7,26 @@ it up. Requires Neovim >= 0.11 and has no dependencies.
 
 ## Install
 
-The server command defaults to `{ "wiz", "lsp" }`, which needs `wiz` on `PATH`.
-Point `cmd` at the venv instead, e.g. `~/.venvs/wiz/bin/wiz`.
+1. **wiz with the language server**, in a venv (main README, *Install*, steps
+   1-5). Check it and note the path it prints:
+   ```bash
+   ~/.venvs/wiz/bin/wiz lsp --check
+   ```
+2. **Neovim >= 0.11** (`nvim --version`). Ubuntu 24.04's `apt` has 0.9, too old;
+   install the current release instead, either with snap
+   (`sudo snap install nvim --classic`) or from the release archive:
+   ```bash
+   curl -LO https://github.com/neovim/neovim/releases/latest/download/nvim-linux-x86_64.tar.gz
+   sudo tar -C /opt -xzf nvim-linux-x86_64.tar.gz
+   sudo ln -sf /opt/nvim-linux-x86_64/bin/nvim /usr/local/bin/nvim
+   ```
+3. **Load the plugin** with one of the two configurations below, giving `cmd`
+   the full path from step 1. (The default `{ "wiz", "lsp" }` only works when
+   `wiz` is on the `PATH` Neovim was started with.)
+4. **Check**: open a `.job` file, then `:checkhealth vim.lsp` lists an active
+   client `wiz`; `K` on a module name shows its help. From the repository root,
+   `nvim --headless --clean -u editors/nvim/test/smoke.lua` runs the plugin's
+   smoke test (see below).
 
 ### lazy.nvim
 

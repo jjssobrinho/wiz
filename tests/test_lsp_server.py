@@ -140,4 +140,14 @@ def test_cli_without_pygls(monkeypatch, capsys):
     from wiz.cli import main
     monkeypatch.setitem(sys.modules, "wiz.lsp.server", None)    # import fails
     assert main(["lsp"]) == 1
-    assert "pip install 'wiz[lsp]'" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert f"{sys.executable} -m pip install 'pygls>=2.1,<3'" in err
+    assert main(["lsp", "--check"]) == 1                # the check fails the same way
+
+
+def test_cli_check(capsys):
+    from wiz.cli import main
+    assert main(["lsp", "--check"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("wiz lsp: ok (wiz ") and f"python {sys.executable}" in out
+    assert "editors: " in out

@@ -13,11 +13,60 @@ Datasets written by wiz 0.2.0 (format 0.1) open read-only; `wiz upgrade` migrate
 
 ## Install
 
-```bash
-pip install -e ".[test]"
-pytest                                   # synthetic tests
-WIZ_TEST_SU=/path/to/shots.su pytest     # plus real-data tests (SU round trip, example job)
-```
+wiz is installed from this checkout (it is not on PyPI: `pip install wiz` would
+fetch an unrelated package). On a new computer, step by step (Ubuntu commands;
+other Linux distributions differ only in step 1):
+
+1. **System packages**: Python >= 3.10 with `venv`, and git.
+   ```bash
+   sudo apt install python3 python3-venv python3-pip git
+   ```
+2. **The code**, e.g. in `~/projects/wiz` (clone or copy your repository there).
+3. **A virtual environment with wiz, the language server and the test tools.**
+   The `lsp` extra is the language server (`pygls`), `test` adds pytest and
+   jsonschema. `-e` (editable) makes code changes take effect without
+   reinstalling.
+   ```bash
+   python3 -m venv ~/.venvs/wiz
+   ~/.venvs/wiz/bin/pip install -e "$HOME/projects/wiz[lsp,test]"
+   ```
+4. **`wiz` on your PATH** (for the shell; editors get the full path, step 6).
+   Either activate the venv in each shell (`source ~/.venvs/wiz/bin/activate`)
+   or link the command once:
+   ```bash
+   mkdir -p ~/.local/bin && ln -sf ~/.venvs/wiz/bin/wiz ~/.local/bin/wiz
+   # if ~/.local/bin is not on PATH yet, add to ~/.zshrc (or ~/.bashrc):
+   export PATH="$HOME/.local/bin:$PATH"
+   ```
+5. **Check**:
+   ```bash
+   wiz lsp --check      # wiz lsp: ok (wiz 0.4.0, pygls 2.1.1, ...) and the command editors should use
+   cd ~/projects/wiz && ~/.venvs/wiz/bin/python -m pytest
+   ```
+6. **Editor** (optional; diagnostics, completion, hover, quick fixes for job
+   files). Give the editor the full path `~/.venvs/wiz/bin/wiz`: editors started
+   from a desktop menu do not read `~/.zshrc`, so they may not find `wiz` on PATH.
+   * Neovim >= 0.11: [editors/nvim](editors/nvim/README.md#install).
+   * VS Code: [editors/vscode](editors/vscode/README.md#install) (needs Node.js >= 18 to build).
+7. **Optional programs**, found when installed:
+   * Seismic Unix: set `CWPROOT` (its programs are run from `$CWPROOT/bin` or PATH).
+   * Madagascar: set `RSFROOT` (`$RSFROOT/bin` or PATH).
+   * The SRME `adapt_*` modules: install the srme package into the same venv,
+     `~/.venvs/wiz/bin/pip install -e ~/projects/srme`. `wiz modules` then lists
+     them with source `srme`.
+
+   `wiz modules --all` shows every module and, for SU and Madagascar programs, the
+   ones that were not found.
+
+Tests: `python -m pytest` runs the synthetic tests; `WIZ_TEST_SU=/path/to/shots.su
+python -m pytest` adds the real-data tests (SU round trip, example job).
+
+| problem | fix |
+|---|---|
+| `the language server needs pygls` | run the command the message prints (it installs into the Python that runs this wiz) |
+| the editor shows no diagnostics / "wiz not found" | `wiz lsp --check` prints the full path to give the editor; Neovim: `:checkhealth vim.lsp`, VS Code: the "wiz" output channel |
+| `externally-managed-environment` from pip | you ran the system pip; use `~/.venvs/wiz/bin/pip` (step 3) |
+| `wiz: command not found` | step 4, or call `~/.venvs/wiz/bin/wiz` |
 
 ## Command line
 
@@ -35,6 +84,7 @@ wiz modules --all                       # ... plus adapters whose program is not
 wiz adapter draft-su sukill             # draft an adapter descriptor from an SU self-doc
 wiz adapter draft-rsf sfdip             # ... from Madagascar's Python self-doc
 wiz lsp                                 # language server for job files (see Editor support)
+wiz lsp --check                         # ... can it start? which command should editors use?
 
 # headers only: nothing below reads or rewrites traces
 wiz list marm.wiz keys=fldr,offset,wb_twt select="list(fldr, 1, 2)"
@@ -436,7 +486,8 @@ bad value, the key for an unknown key, the module name for a module-level proble
 ## Editor support
 
 `wiz lsp` is a language server for job files (language id `wizjob`, files `*.job`),
-speaking LSP over stdio. It needs the `lsp` extra: `pip install 'wiz[lsp]'`.
+speaking LSP over stdio. It needs the `lsp` extra (*Install*, step 3);
+`wiz lsp --check` tells whether it can start and which command editors should use.
 
 For VS Code there is a small extension in [editors/vscode](editors/vscode/README.md)
 (highlighting, the language server, Run / Dry run commands). For Neovim >= 0.11

@@ -25,26 +25,36 @@ A thin VS Code extension for wiz job files (`*.job`, language id `wizjob`):
 * a status bar item showing the server state (starting, running, stopped);
   click it for the server's output.
 
-## Requirements
+## Install
 
-The language server comes with wiz's `lsp` extra:
+1. **wiz with the language server**, in a venv (main README, *Install*, steps
+   1-5). Check it and note the path it prints:
+   ```bash
+   ~/.venvs/wiz/bin/wiz lsp --check
+   ```
+2. **Node.js >= 18** to build the extension (packaging uses `@vscode/vsce` 2.32,
+   the last release that runs on Node 18). On Ubuntu 24.04 the system packages
+   are recent enough: `sudo apt install nodejs npm` (`node --version`).
+3. **Build and install** the extension:
+   ```bash
+   cd ~/projects/wiz/editors/vscode
+   npm install
+   npm run package                 # -> wiz-vscode-0.1.0.vsix
+   code --install-extension wiz-vscode-0.1.0.vsix
+   ```
+4. **Point it at wiz.** VS Code started from a desktop menu does not see the
+   venv, so give the full path in your user settings (`Ctrl+,`, then the
+   `{}` icon for `settings.json`):
+   ```json
+   "wiz.serverCommand": ["~/.venvs/wiz/bin/wiz", "lsp"]
+   ```
+5. **Check**: open a `.job` file. The status bar shows `wiz` with a check mark
+   when the server runs (a spinner while it starts, an error icon if it stopped:
+   click it for the server's output). Hover over a module name to see its help.
 
-```bash
-pip install 'wiz[lsp]'          # or, in a checkout: pip install -e '.[lsp]'
-wiz lsp --help                  # check that it is installed
-```
-
-## Build and install
-
-Needs Node.js 18 or later (packaging uses `@vscode/vsce` 2.32, the last
-release that runs on Node 18).
-
-```bash
-cd editors/vscode
-npm install
-npm run package                 # -> wiz-vscode-0.1.0.vsix
-code --install-extension wiz-vscode-0.1.0.vsix
-```
+After changing wiz itself nothing needs reinstalling (editable install); run
+**wiz: Restart language server**. Rebuild the `.vsix` only when
+`editors/vscode` changes.
 
 ## Settings
 

@@ -16,6 +16,12 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
   replacing an existing output.
 
 ### Language server
+- `wiz lsp --check`: whether the server can start (pygls installed) and the
+  command editors should use (the full path when `wiz` on PATH is missing or
+  another install). Without pygls, the error gives the exact install command
+  for the Python that runs wiz (it no longer suggests `pip install 'wiz[lsp]'`;
+  wiz is not on PyPI). README *Install*: step-by-step setup on a new computer,
+  editors included.
 - Help for writing jobs: every module declares `examples` and per-action
   `action_help` (descriptor fields; README reference, `wiz modules NAME`). Hover
   shows the action's help, the parameters as a plain list (readable in Neovim)
