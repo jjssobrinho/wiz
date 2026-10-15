@@ -335,6 +335,12 @@ def _list(args) -> None:
     list_dataset(args.dataset, **_key_values(args.params, repeatable=("select",)))
 
 
+def _stats(args) -> None:
+    from .modules.stats import stats_dataset
+
+    stats_dataset(args.dataset, **_key_values(args.params, repeatable=("select",)))
+
+
 def _print_job_error(e: JobError) -> None:
     print(str(e), file=sys.stderr)
     try:
@@ -417,6 +423,16 @@ def main(argv=None) -> int:
     s.add_argument("dataset")
     s.add_argument("params", nargs="*", metavar="key=value")
     s.set_defaults(func=_attr)
+
+    s = sub.add_parser("stats", help="sample statistics of a vector (as sfattr)",
+                       description="Statistics of a vector of a wiz dataset or SU file, "
+                                   "after Madagascar's sfattr: over the whole dataset "
+                                   "(per=all) or per gather (per=gather). Parameters are "
+                                   "those of the stats module plus select= (see: wiz "
+                                   "modules stats).")
+    s.add_argument("dataset")
+    s.add_argument("params", nargs="*", metavar="key=value")
+    s.set_defaults(func=_stats)
 
     s = sub.add_parser("list", help="print header values (reads no traces)",
                        description="Print attribute values of a wiz dataset or SU file. "

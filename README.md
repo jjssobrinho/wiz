@@ -99,6 +99,9 @@ wiz adapter draft-rsf sfdip             # ... from Madagascar's Python self-doc
 wiz lsp                                 # language server for job files (see Editor support)
 wiz lsp --check                         # ... can it start? which command should editors use?
 
+wiz stats marm.wiz                      # sample statistics of TRACE, as Madagascar's sfattr
+wiz stats marm.wiz per=gather want=rms,max select="list(fldr, 1, 2)"
+
 # headers only: nothing below reads or rewrites traces
 wiz list marm.wiz keys=fldr,offset,wb_twt select="list(fldr, 1, 2)"
 wiz attr add marm.wiz name=wb_twt units=ms expr="1000*sqrt((2*450)**2 + offset**2)/1500"
@@ -419,6 +422,28 @@ sort keys=fldr,offset
 sort keys=fldr,-offset scope=gather
 ```
 
+### `stats`
+
+Sample statistics of a vector (after Madagascar's sfattr): over the whole stream, per gather, or per trace as attributes; gathers pass through. (trace behavior `1:1`)
+
+| parameter | type | default | description |
+|-----------|------|---------|-------------|
+| `vector` | vector | `TRACE` | the vector measured |
+| `want` | strs | `all` | statistics, as sfattr: rms, mean, norm, var, std, max, min, nonzero, samples; short (% zeros, min, max); all (every one but short) (one of `rms`, `mean`, `norm`, `var`, `std`, `max`, `min`, `nonzero`, `samples`, `short`, `all`) |
+| `lval` | int | `2` | order of the norm: (sum \|x\|^lval)^(1/lval); 0 counts non-zero samples |
+| `per` | str | `all` | all: one report for the stream (sfattr); gather: one per gather; trace: values stored as attributes (out=) (one of `all`, `gather`, `trace`) |
+| `from` | expr |  | window start: a number, attribute or expression (with to=) |
+| `to` | expr |  | window end, inclusive (with from=) |
+| `summary` | path |  | CSV of the report (per=all: one row; per=gather: one row per gather) |
+| `out` | str |  | per=trace: prefix of the new attributes (out=m: m_rms, m_max, ...) |
+
+```
+stats vector=TRACE
+stats vector=TRACE per=gather summary=stats.csv
+stats vector=MODEL per=trace want=rms,max out=m
+stats vector=TRACE from=wb_twt to=wb_twt+500 want=rms,max,min
+```
+
 ### `traces`
 
 Compute, copy, rename or delete vectors (sample arrays) in the stream. (trace behavior `1:1`; actions `compute`, `copy`, `rename`, `delete`)
@@ -445,6 +470,23 @@ traces rename from=MODEL to=MULT
 traces delete names=MODEL
 ```
 <!-- modules:end -->
+
+### Statistics: `stats` and Madagascar's `sfattr`
+
+`stats` (and `wiz stats`) computes `sfattr`'s statistics with its names and
+definitions (`want=rms,mean,norm,var,std,max,min,nonzero,samples,short`,
+`lval=`), checked against the real program, in one pass and without an external
+process. Differences: positions are traces and times (`max = 0.0686 at wiz_id
+21053 (channel 78, offset 2075), t = 1828 ms`) instead of array indices; the
+variance is accumulated stably (sfattr's `sum(x^2) - n*mean^2` loses digits on
+data with a large mean); NaN and inf samples are left out and counted.
+
+```
+stats vector=TRACE                                  # per=all (default): one report, as sfattr
+stats vector=TRACE per=gather summary=stats.csv     # a report line and CSV row per gather
+stats vector=MODEL per=trace want=rms,max out=m     # attributes m_rms, m_max per trace
+stats vector=TRACE from=wb_twt to=wb_twt+500        # a time window, as qcamp
+```
 
 ### Muting: `mute` and SU's `sumute`
 

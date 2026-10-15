@@ -6,6 +6,12 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
 ## Unreleased
 
 ### Modules
+- `stats` and `wiz stats`: Madagascar's `sfattr` statistics (rms, mean, norm
+  with `lval=`, var, std, max/min, nonzero, samples, short) for a vector, over
+  the stream (`per=all`, the default), per gather (report lines and a `summary=`
+  CSV) or per trace (attributes `out=PREFIX_stat`), optionally in a `from=`/`to=`
+  window. Same values as sfattr (checked against it); positions as wiz_id,
+  gather key, offset and time; stable variance; NaN/inf left out and counted.
 - `radon_demult`: Radon demultiple per gather with Madagascar's `sfradon`
   (forward, mask at `cut=` with a centered cosine taper, inverse to the gather's
   offsets). Parabolic (`x0`, `qmin`/`qmax`/`nq` in ms) or linear (`pmin`/`pmax`/`np`
