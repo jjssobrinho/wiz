@@ -302,3 +302,21 @@ def test_editor_support(ones, tmp_path):
     labels = [i.label for i in analysis.complete(job + "mute side=", path, 3, 10, {})]
     assert labels == ["above", "below", "inside", "outside"]
 
+
+def test_editor_marks_muted_vectors_as_modified(ones, tmp_path):
+    from wiz.lsp import semantic
+    path = str(tmp_path / "t.job")
+    job = (f"in file={ones.path}\n"
+           "traces copy from=TRACE to=MODEL\n"
+           "mute time=wb-10 vectors=TRACE,MODEL mask=W\n"
+           "traces compute name=D expr=TRACE-MODEL\n"
+           f"out file={tmp_path / 'o.wiz'} vectors=TRACE\n")
+    toks = {}
+    for t in semantic.tokens(job, path, {}):
+        toks.setdefault((t.line, job.splitlines()[t.line - 1][t.start:t.end]), []).append(
+            (t.type, set(t.mods)))
+    assert toks[(3, "TRACE")] == [("vector", {"modification"})]
+    assert toks[(3, "MODEL")] == [("vector", {"modification"})]
+    assert toks[(3, "W")] == [("vector", {"declaration"})]
+    assert toks[(4, "TRACE")] == [("vector", set())]          # read after the mute
+    assert toks[(5, "TRACE")] == [("vector", set())]          # out only reads it

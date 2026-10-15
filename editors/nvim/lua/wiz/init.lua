@@ -23,6 +23,7 @@ M.highlights = {
   ["@lsp.type.macro.wizjob"] = { link = "PreProc" },
   ["@lsp.mod.dropped.wizjob"] = { strikethrough = true },
   ["@lsp.mod.declaration.wizjob"] = { bold = true },
+  ["@lsp.mod.modification.wizjob"] = { italic = true },
 }
 
 local function set_highlights()

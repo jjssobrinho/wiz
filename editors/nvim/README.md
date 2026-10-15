@@ -62,6 +62,7 @@ them:
 | `@lsp.type.macro.wizjob`       | `PreProc`      |
 | `@lsp.mod.dropped.wizjob`      | strikethrough  |
 | `@lsp.mod.declaration.wizjob`  | bold           |
+| `@lsp.mod.modification.wizjob` | italic         |
 
 For example `vim.api.nvim_set_hl(0, "@lsp.type.vector.wizjob", { fg = "#4ec9b0" })`.
 `:Inspect` shows the tokens under the cursor. The legend is in the main README

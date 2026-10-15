@@ -186,6 +186,9 @@
         "rules": {
           "*.dropped:wizjob": {
             "strikethrough": true
+          },
+          "*.modification:wizjob": {
+            "italic": true
           }
         }
       }

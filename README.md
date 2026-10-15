@@ -418,13 +418,14 @@ there is a Lua plugin in [editors/nvim](editors/nvim/README.md) (the same, with
   | modifier         | where                                                                  |
   |------------------|------------------------------------------------------------------------|
   | `declaration`    | a vector or attribute created here (`name=`, `out=`, `to=`, a module's own `primaries=`, the new name in `merge=vec(...)`) |
-  | `modification`   | an existing one overwritten here (`overwrite=true`, `out=` equal to `vector=`) |
+  | `modification`   | an existing one overwritten here (`overwrite=true`, `out=` equal to `vector=`, the `vectors=` that `mute` rewrites) |
   | `defaultLibrary` | a builtin module (not a plugin or adapter)                             |
   | `dropped`        | names in `drop=` and `traces delete names=`, and any later reference to a vector removed from the stream (custom) |
 
   Declarations and modifications are read from the stream's origins: a name a
   module's `str` parameter gives is a declaration if the module created it, and
-  a modification if it was already there and the module rewrote it. Tokens and
+  a modification if it was already there and the module rewrote it; a name in a
+  `vector`/`vectors` parameter is a modification if the module rewrote it. Tokens and
   diagnostics share one cached validation.
 
 Neovim (the plugin in [editors/nvim](editors/nvim/README.md) does this and more;

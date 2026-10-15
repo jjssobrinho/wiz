@@ -24,6 +24,9 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
   colored exactly when completion would offer it, including inside quoted
   expressions. Dropped vectors and later references to them carry `dropped`.
 - Diagnostics and semantic tokens share one cached analysis per document text.
+- A vector named in a `vector`/`vectors` parameter carries `modification` when
+  the module rewrites it in place (`mute vectors=`). Neovim shows `modification`
+  in italic, VS Code too (`*.modification:wizjob`).
 - Completion inside `merge=`: a `vec(path, SOURCE, NEW)` snippet, file and folder
   names for the path, and the vectors of that dataset for `SOURCE`.
 - `Flow.validate()` keeps `flow.infos` for the steps validated before an error.

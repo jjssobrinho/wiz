@@ -87,9 +87,11 @@ class _Names:
         return key == "drop" or (m is not None and m.name == "traces"
                                  and m.action == "delete" and key == "names")
 
-    def reference(self, name: str, drop: bool = False) -> tuple[str, frozenset[str]] | None:
+    def reference(self, name: str, drop: bool = False,
+                  rewrite: bool = False) -> tuple[str, frozenset[str]] | None:
         """(type, modifiers) of a name a value refers to, or None if unknown.
-        drop: the value removes it (see dropping)."""
+        drop: the value removes it (see dropping); rewrite: a vector/vectors
+        parameter, whose vectors the module may rewrite in place (e.g. mute)."""
         vector = is_vector_name(name)
         if self.module is None:
             if vector and self.last is not None and name in self.last.removed:
@@ -99,13 +101,22 @@ class _Names:
             return None
         if vector:
             if name in self.ref.vectors:
-                return "vector", frozenset({"dropped"} if drop else ())
+                if drop:
+                    return "vector", frozenset({"dropped"})
+                return "vector", frozenset({"modification"} if rewrite and self.rewrote(name)
+                                           else ())
             if name in self.ref.removed:
                 return "vector", frozenset({"dropped"})
             return None
         if name in _visible(self.ref):
             return "attribute", frozenset()
         return None
+
+    def rewrote(self, name: str) -> bool:
+        """True if this module rewrote an existing vector (it is the origin after it)."""
+        return (self.module is not None and self.before is not None and self.after is not None
+                and name in self.before.vectors and name in self.after.vectors
+                and self.after.origins.get(name) == module_origin(self.module))
 
     def target(self, name: str) -> tuple[str, frozenset[str]] | None:
         """A name a str parameter gives (name=, out=, to=, ...): a token only if
@@ -196,7 +207,7 @@ def _value_names(t: Tok, p: dict, names: _Names) -> list[SemTok]:
                 if m.group() in functions:
                     add(a, b, ("function", frozenset()))
                 continue
-            add(a, b, names.reference(m.group(), drop))
+            add(a, b, names.reference(m.group(), drop, rewrite=kind in ("vector", "vectors")))
         return out
     if kind == "str":
         inner = value[1:-1] if t.quoted and len(value) > 1 else value

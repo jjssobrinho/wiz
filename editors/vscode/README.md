@@ -13,7 +13,8 @@ A thin VS Code extension for wiz job files (`*.job`, language id `wizjob`):
   `action`, `vector`, `attribute`) and the `dropped` modifier, maps each type to
   the grammar's TextMate scopes so themes without semantic rules still color
   them, and turns `editor.semanticHighlighting.enabled` on for `[wizjob]` with
-  the rule `"*.dropped:wizjob": { "strikethrough": true }`. Until the server
+  the rules `"*.dropped:wizjob": { "strikethrough": true }` and
+  `"*.modification:wizjob": { "italic": true }`. Until the server
   answers, the TextMate grammar colors the file. Customize with
   `editor.semanticTokenColorCustomizations`, e.g. `"vector:wizjob": "#4ec9b0"`;
 * commands **wiz: Dry run job** (`Ctrl+Alt+D` in a job file) and **wiz: Run job**
