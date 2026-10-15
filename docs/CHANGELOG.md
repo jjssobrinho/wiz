@@ -6,6 +6,12 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
 ## Unreleased
 
 ### Modules
+- `mute` (after SU's `sumute`): mute above, below, inside or outside a time
+  given by an attribute expression (`time=wb_twt-100`) or an x/t table;
+  tapers `cosine` (sumute's sin²), `linear`, `sine`, `blackman`, placed in the
+  data, in the muted zone or centered; `vectors=` (no default) names the vectors
+  to mute; `mask=` outputs the weights; writes `muts`/`mute`. Checked against sumute modes 0-4 (README,
+  *Muting*).
 - `out`: `overwrite` now defaults to `true`; set `overwrite=false` to refuse
   replacing an existing output.
 

@@ -217,6 +217,29 @@ Print attribute values per trace (or per gather); gathers pass through. (trace b
 | `digits` | int | `5` | significant digits of floating-point values |
 | `file` | path |  | write to this file instead of stdout |
 
+### `mute`
+
+Mute above, below, inside or outside a time curve, with a taper (after SU's sumute). (trace behavior `1:1`)
+
+| parameter | type | default | description |
+|-----------|------|---------|-------------|
+| `side` | str | `above` | mute above (earlier than) or below the time, inside the band from..to, or outside it (keep only the band) (one of `above`, `below`, `inside`, `outside`) |
+| `time` | expr |  | mute time for side=above/below: a number, attribute or expression, e.g. wb_twt-100 |
+| `from` | expr |  | band start for side=inside/outside |
+| `to` | expr |  | band end for side=inside/outside |
+| `x` | float |  | curve position (value of key); rows in increasing x (table `curve`: one row per line) |
+| `t` | float |  | curve time at x; linear between rows, constant beyond the ends (table `curve`: one row per line) |
+| `twindow` | float |  | band width at x for side=inside/outside: the band is t -+ twindow/2 (table `curve`: one row per line) |
+| `key` | str |  | attribute giving x for the curve (default: offset) |
+| `absolute` | bool | `true` | use \|key\| for the curve |
+| `taper` | float | `0.0` | taper length |
+| `taper_shape` | str | `cosine` | cosine (sin^2, as sumute), linear, sine (power-complementary) or blackman (smoothest) (one of `cosine`, `linear`, `sine`, `blackman`) |
+| `taper_at` | str | `data` | where the taper lies: in the kept data next to the mute time (as sumute), inside the muted zone, or centered on the time (one of `data`, `mute`, `center`) |
+| `vectors` | vectors |  | vectors to mute, e.g. TRACE or TRACE,MODEL (required unless apply=false) |
+| `mask` | str |  | also output the weights (0..1) as this new vector |
+| `apply` | bool | `true` | multiply the vectors by the weights (false: output the mask only) |
+| `set_headers` | bool | `true` | store the mute time in muts (side=above) or mute (side=below), f32 ms, as sumute |
+
 ### `out`
 
 Write the stream to a wiz dataset or an SU file; gathers pass through. (trace behavior `1:1`)
@@ -265,6 +288,43 @@ Compute, copy, rename or delete vectors (sample arrays) in the stream. (trace be
 | `names` **required** | vectors |  | vectors to delete [delete] |
 | `overwrite` | bool | `false` | replace an existing vector of the new name [compute, copy, rename] |
 <!-- modules:end -->
+
+### Muting: `mute` and SU's `sumute`
+
+`mute` does what `sumute` does, in ms, with times from any attribute expression.
+`vectors=` has no default: name the vectors to mute (`apply=false mask=NAME` mutes
+nothing and only outputs the weights):
+
+```
+mute side=above time=wb_twt-100 taper=50 vectors=TRACE      # above an attribute curve
+mute side=above key=offset taper=20 vectors=TRACE            # sumute mode=0: an x/t table
+        x=0     t=200
+        x=3000  t=1800
+mute side=inside from=abs(offset)/0.33-50 to=abs(offset)/0.33+50 vectors=TRACE  # mode=2
+mute side=outside from=wb_twt-50 to=wb_twt+400 taper=30 vectors=TRACE,MODEL mask=MUTE_W
+```
+
+| sumute | mute |
+|--------|------|
+| `mode=0` / `mode=1`, `xmute=` `tmute=` | `side=above` / `below` with `x=` `t=` rows (ms) |
+| `hmute=key` | `time=key` |
+| `mode=2` (line), `mode=3` (hyperbola) | `side=inside from=c-w/2 to=c+w/2`, c = `tm0+abs(offset)/v` or `sqrt(tm0**2+(offset/v)**2)` (v in m/ms) |
+| `mode=4`, `twindow=` | `side=inside` with `x=` `t=` `twindow=` rows |
+| `ntaper=N` | `taper=` N·dt ms, `taper_shape=cosine` (sumute's sin²), `taper_at=data` |
+| writes `muts` / `mute` | the same (`set_headers=true`), as f32 ms |
+
+New: `side=outside` (keep only a band), `taper_at=mute|center`, the shapes
+`linear`, `sine` (power-complementary) and `blackman`, several `vectors=` muted
+alike, and `mask=` (the weights as a vector; `apply=false` outputs only the mask).
+
+Differences from sumute, which `tests/test_mute.py` checks against the real program:
+mute times are not rounded to samples; the sample at the mute time is muted on every
+side (sumute keeps it for `mode=0`); `|key|` is taken before the curve lookup
+(sumute takes it after, so negative offsets fall off the curve); beyond the table
+ends the time stays constant (sumute uses the trace start time on the left). Not
+copied: sumute's `mode=4` width lookup at an uninitialized position (only constant
+`twindow` works there), its taper writing past the trace end, and the binary
+`xfile`/`tfile` inputs.
 
 ## Python
 
