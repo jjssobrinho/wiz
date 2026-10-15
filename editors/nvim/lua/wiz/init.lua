@@ -78,12 +78,43 @@ local function run(cmd, dry_run)
   vim.fn.jobstart(argv, { term = true, cwd = vim.fs.dirname(file) })
 end
 
+local function ask_completion(buf)
+  vim.schedule(function()
+    if vim.api.nvim_get_current_buf() == buf and vim.fn.mode() == "i"
+        and vim.fn.pumvisible() == 0 then
+      vim.lsp.completion.get()
+    end
+  end)
+end
+
 -- vim.lsp.completion's autotrigger only fires on a typed trigger character, so a
 -- word started after autoindent (a continuation line) or at column 1 never asks.
 -- Also ask when a name character starts a word; the open menu filters the rest.
+-- A typo that matches nothing closes the menu, and deleting it asks nothing:
+-- ask again when a deletion leaves the cursor after a name or a trigger character.
 local function complete_on_word_start(buf)
+  local group = vim.api.nvim_create_augroup("wiz.complete." .. buf, { clear = true })
+  local last = { lnum = 0, len = 0 }   -- the cursor line before the last change
+  local function remember()
+    last.lnum, last.len = vim.fn.line("."), #vim.fn.getline(".")
+  end
+  vim.api.nvim_create_autocmd("InsertEnter", { group = group, buffer = buf, callback = remember })
+  vim.api.nvim_create_autocmd("TextChangedI", {
+    group = group,
+    buffer = buf,
+    callback = function()
+      local lnum, line = vim.fn.line("."), vim.fn.getline(".")
+      local deleted = lnum == last.lnum and #line < last.len
+      remember()
+      local col = vim.fn.col(".")
+      if deleted and vim.fn.pumvisible() == 0
+          and line:sub(col - 1, col - 1):match("[%w_=,%$%(%{/;]") then
+        ask_completion(buf)
+      end
+    end,
+  })
   vim.api.nvim_create_autocmd("InsertCharPre", {
-    group = vim.api.nvim_create_augroup("wiz.complete." .. buf, { clear = true }),
+    group = group,
     buffer = buf,
     callback = function()
       if vim.fn.pumvisible() == 1 or not vim.v.char:match("^[%w_]$") then
@@ -93,11 +124,7 @@ local function complete_on_word_start(buf)
       if vim.fn.getline("."):sub(col - 1, col - 1):match("[%w_]") then
         return
       end
-      vim.schedule(function()
-        if vim.api.nvim_get_current_buf() == buf and vim.fn.mode() == "i" then
-          vim.lsp.completion.get()
-        end
-      end)
+      ask_completion(buf)
     end,
   })
 end

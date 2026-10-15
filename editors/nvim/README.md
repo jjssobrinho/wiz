@@ -80,7 +80,7 @@ These are the Neovim 0.11 defaults. The plugin adds no mappings.
 
 | key                   | action                                                  |
 |-----------------------|---------------------------------------------------------|
-| typing                | completion menu opens automatically at each new word and after `= , $ ( { / ; space` (`autocomplete`) |
+| typing                | completion menu opens automatically at each new word, after `= , $ ( { / ; space`, and again after deleting a typo (`autocomplete`) |
 | `<C-n>` / `<C-p>`     | next / previous completion item                         |
 | `<C-y>`               | accept the completion (snippets expand; `<Tab>` jumps)  |
 | `<C-e>`               | dismiss the menu                                        |

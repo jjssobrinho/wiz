@@ -27,6 +27,8 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
   the language server via `vim.lsp.config`, completion autotrigger,
   `:WizRun` / `:WizDryRun`, default highlight links for the semantic tokens
   (`opts.semantic_tokens`), and a headless smoke test.
+- Neovim: deleting text (a typo that closed the menu) asks for completion again
+  when the cursor is left after a name or a trigger character.
 - VS Code: declares the custom token types and the `dropped` modifier, maps
   them to TextMate scopes, enables semantic highlighting for `wizjob` and
   strikes dropped vectors through. The TextMate grammar remains the fallback.

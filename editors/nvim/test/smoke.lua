@@ -57,11 +57,39 @@ end
 
 local semantic_tokens
 
+local function menu_words()
+  local words = {}
+  if vim.fn.pumvisible() == 1 then
+    for _, item in ipairs(vim.fn.complete_info({ "items" }).items or {}) do
+      table.insert(words, item.word)
+    end
+  end
+  return words
+end
+
+-- Poll `cond` on a timer (keys typed with nvim_input need the event loop), then
+-- call `next(ok)`.
+local function wait_for(cond, next)
+  local deadline = vim.uv.now() + TIMEOUT_MS
+  local function poll()
+    if cond() then
+      return next(true)
+    end
+    if vim.uv.now() >= deadline then
+      return next(false)
+    end
+    vim.defer_fn(poll, 50)
+  end
+  vim.defer_fn(poll, 50)
+end
+
 -- Typing a word on an indented continuation line (no trigger character typed:
 -- autoindent put the blanks there) opens the menu with the module's keys. The
 -- keys go through the real event loop (vim.wait does not consume typeahead), so
--- this polls on a timer and then calls done.
+-- this polls on a timer. Then a typo closes the menu and deleting it opens the
+-- menu again; then it calls done.
 local function autocomplete_indented(buf, done)
+  local cleanup
   local n = vim.api.nvim_buf_line_count(buf)
   vim.api.nvim_buf_set_lines(buf, n, n, false, { "attributes add name=x", "        " })
   vim.api.nvim_win_set_cursor(0, { n + 2, 8 })
@@ -79,6 +107,17 @@ local function autocomplete_indented(buf, done)
       table.concat(words, ", "))
     local typed = vim.fn.getline(n + 2)
     check(typed == "        ex", "the menu does not insert its first item over the typed text", typed)
+    -- a typo closes the menu (nothing matches); deleting it opens the menu again
+    vim.api.nvim_input("q")
+    wait_for(function() return vim.fn.pumvisible() == 0 end, function()
+      vim.api.nvim_input("<BS>")
+      wait_for(function() return vim.list_contains(menu_words(), "expr=") end, function(ok)
+        check(ok, "deleting a typo opens the menu again", table.concat(menu_words(), ", "))
+        cleanup()
+      end)
+    end)
+  end
+  cleanup = function()
     vim.api.nvim_input("<C-e><Esc>")
     vim.defer_fn(function()
       vim.api.nvim_buf_set_lines(buf, n, -1, false, {})
