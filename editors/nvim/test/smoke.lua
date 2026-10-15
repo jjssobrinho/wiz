@@ -241,8 +241,23 @@ semantic_tokens = function()
   local drop = groups(2, vim.fn.getline(3):find("ENV", 1, true) - 1)
   check(vim.list_contains(drop, "@lsp.mod.dropped.wizjob"),
     "semantic token: ENV in drop= carries @lsp.mod.dropped.wizjob", table.concat(drop, ", "))
-  local hl = vim.api.nvim_get_hl(0, { name = "@lsp.type.vector.wizjob", link = true })
-  check(hl.link == "Type", "@lsp.type.vector.wizjob links to Type", vim.inspect(hl))
+  -- vectors must stand out: Neovim's default scheme gives Type the color of plain
+  -- text, so the plugin falls back; a scheme that colors Type keeps it
+  local function vector_link()
+    return vim.api.nvim_get_hl(0, { name = "@lsp.type.vector.wizjob", link = true }).link
+  end
+  local function fg(group)
+    return vim.api.nvim_get_hl(0, { name = group, link = false }).fg
+  end
+  check(vector_link() == "DiagnosticWarn" and fg("@lsp.type.vector.wizjob") ~= fg("Normal"),
+    "default scheme: vectors fall back to DiagnosticWarn, not plain text", vector_link())
+  check(vim.api.nvim_get_hl(0, { name = "@lsp.type.macro.wizjob", link = true }).link == "Removed",
+    "default scheme: $VARS fall back to Removed")
+  vim.cmd.colorscheme("desert")
+  check(vector_link() == "Type", "a scheme that colors Type keeps vectors on Type", vector_link())
+  vim.cmd.colorscheme("default")
+  check(vector_link() == "DiagnosticWarn", "back to the default scheme: the fallback again",
+    vector_link())
 
   -- a slip the server can fix: the diagnostic says what was meant, the code action applies it
   vim.api.nvim_buf_set_lines(buf, 3, 3, false, { "traces compute TWICE=TRACE*2" })

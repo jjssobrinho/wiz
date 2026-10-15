@@ -74,13 +74,17 @@ them:
 | `@lsp.type.module.wizjob`      | `Statement`    |
 | `@lsp.type.action.wizjob`      | `Keyword`      |
 | `@lsp.type.parameter.wizjob`   | `Identifier`   |
-| `@lsp.type.vector.wizjob`      | `Type`         |
+| `@lsp.type.vector.wizjob`      | `Type` (`DiagnosticWarn`*) |
 | `@lsp.type.attribute.wizjob`   | `Special`      |
 | `@lsp.type.function.wizjob`    | `Function`     |
-| `@lsp.type.macro.wizjob`       | `PreProc`      |
+| `@lsp.type.macro.wizjob`       | `PreProc` (`Removed`*) |
 | `@lsp.mod.dropped.wizjob`      | strikethrough  |
 | `@lsp.mod.declaration.wizjob`  | bold           |
 | `@lsp.mod.modification.wizjob` | italic         |
+
+\* used instead when the colorscheme leaves `Type` / `PreProc` the color of plain
+text, as Neovim's own default scheme does: vectors are then yellow and `$VARS`
+pink. Checked again after every `:colorscheme`.
 
 For example `vim.api.nvim_set_hl(0, "@lsp.type.vector.wizjob", { fg = "#4ec9b0" })`.
 `:Inspect` shows the tokens under the cursor. The legend is in the main README

@@ -13,22 +13,39 @@ M.defaults = {
 }
 
 -- Default colors of the server's semantic tokens; a colorscheme can override them.
+-- fallback: linked instead when the scheme leaves `link` the color of plain text
+-- (Neovim's own default scheme does so for Type and PreProc).
 M.highlights = {
   ["@lsp.type.module.wizjob"] = { link = "Statement" },
   ["@lsp.type.action.wizjob"] = { link = "Keyword" },
   ["@lsp.type.parameter.wizjob"] = { link = "Identifier" },
-  ["@lsp.type.vector.wizjob"] = { link = "Type" },
+  ["@lsp.type.vector.wizjob"] = { link = "Type", fallback = "DiagnosticWarn" },
   ["@lsp.type.attribute.wizjob"] = { link = "Special" },
   ["@lsp.type.function.wizjob"] = { link = "Function" },
-  ["@lsp.type.macro.wizjob"] = { link = "PreProc" },
+  ["@lsp.type.macro.wizjob"] = { link = "PreProc", fallback = "Removed" },
   ["@lsp.mod.dropped.wizjob"] = { strikethrough = true },
   ["@lsp.mod.declaration.wizjob"] = { bold = true },
   ["@lsp.mod.modification.wizjob"] = { italic = true },
 }
 
+-- True if a highlight group shows as plain text: no color of its own, or Normal's.
+local function plain(group)
+  local fg = vim.api.nvim_get_hl(0, { name = group, link = false }).fg
+  return fg == nil or fg == vim.api.nvim_get_hl(0, { name = "Normal", link = false }).fg
+end
+
 local function set_highlights()
   for name, hl in pairs(M.highlights) do
-    vim.api.nvim_set_hl(0, name, vim.tbl_extend("force", hl, { default = true }))
+    local spec = { default = true }
+    for k, v in pairs(hl) do
+      if k ~= "fallback" then
+        spec[k] = v
+      end
+    end
+    if hl.fallback and plain(hl.link) then
+      spec.link = hl.fallback
+    end
+    vim.api.nvim_set_hl(0, name, spec)
   end
 end
 
