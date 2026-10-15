@@ -28,6 +28,7 @@ invalid is skipped with a warning and listed there too.
 | `sunmo` | stream, 1:1 | `tnmo` in ms; one `tnmo`/`vnmo` row per cdp (see *Tables*) |
 | `sufxdecon` | gather, 1:1 | `taper`, `twlen` in ms |
 | `sudipfilt` | gather, 1:1 | `slopes`, `bias` in ms per `dx` unit |
+| `suradon` | gather, 1:1 | `choose=1/2/3` only (0 and 4 change the traces: refused, see `radon_demult`); `pmin`, `pmax`, `dp`, `pmula`, `pmulb`, `lagc` in ms; `cdpkey`/`nxmax` follow the gathers (*Ensembles*); its `ninterp` defaults to 1 in the source, not 0 |
 | `sushw` | stream, 1:1 | `key` may list several headers; writes them |
 | `sustack` | stream, reducing | writes `nhs`, `tracl`, `offset` (0 unless key=offset) |
 
@@ -112,6 +113,22 @@ A `$param` in `headers_read`/`headers_written` names the header(s) a `str` or
   ```
   runs `sunmo cdp=100,200 tnmo=0,1 vnmo=1500,2000 tnmo=0,1.2 vnmo=1600,2500`.
 
+* **Refused values** (parameter key `refused`): values the program accepts but
+  wiz rejects, each with its own message, checked before `choices`. `suradon`
+  refuses `choose=0` and `choose=4`, whose output is not one trace per input trace:
+
+  ```yaml
+  - name: choose
+    type: int
+    choices: [1, 2, 3]
+    refused: {0: "returns Radon-domain traces ...; use radon_demult ..."}
+  ```
+* **Ensembles** (top level, SU gather mode): `ensemble: {key: cdpkey, size: nxmax}`
+  for programs that group traces themselves. `key` names an `su_key` parameter
+  without a default: unset, it becomes the stream's gather key (which must be an
+  integer SU field), so the program groups exactly like wiz; set to another key,
+  validation fails. `size` names an `int` parameter without a default: unset, each
+  gather's command gets its trace count; set, a larger gather fails with a message.
 * **Units.** A parameter in seconds (`units: s`) is shown and given in **ms**, like
   every time in wiz: its default is converted and its help says ms. wiz converts
   it back to seconds on the program's command line, element by element for lists.

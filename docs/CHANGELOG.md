@@ -6,6 +6,13 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
 ## Unreleased
 
 ### Modules
+- `radon_demult`: Radon demultiple per gather with Madagascar's `sfradon`
+  (forward, mask at `cut=` with a centered cosine taper, inverse to the gather's
+  offsets). Parabolic (`x0`, `qmin`/`qmax`/`nq` in ms) or linear (`pmin`/`pmax`/`np`
+  in s/km); `keep=multiples|primaries` with complementary weights;
+  `inversion=hires|ls|adjoint`, `eps` and the sharpening options. Offsets go
+  through an offset file, so irregular gathers work. Logs each gather's model
+  energy on both sides of the cut. Checked against sfradon run by hand.
 - `mute` (after SU's `sumute`): mute above, below, inside or outside a time
   given by an attribute expression (`time=wb_twt-100`) or an x/t table;
   tapers `cosine` (sumute's sin²), `linear`, `sine`, `blackman`, placed in the
@@ -15,6 +22,14 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
 - `out`: `overwrite` now defaults to `true`; set `overwrite=false` to refuse
   replacing an existing output.
 
+### External programs
+- `suradon` adapter (SU, gather mode, 1:1): `choose=1/2/3`; 0 and 4 change the
+  traces and are refused, pointing to `radon_demult`. Checked against the program
+  run directly.
+- Descriptors: `refused: {value: message}` on a parameter (checked before
+  `choices`), and `ensemble: {key:, size:}` for SU programs that group traces
+  themselves: the key follows the gather key, the size each gather's trace count.
+
 ### Language server
 - `wiz lsp --check`: whether the server can start (pygls installed) and the
   command editors should use (the full path when `wiz` on PATH is missing or
@@ -22,6 +37,10 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
   for the Python that runs wiz (it no longer suggests `pip install 'wiz[lsp]'`;
   wiz is not on PyPI). README *Install*: step-by-step setup on a new computer,
   editors included.
+- Module completion fills the snippet from the first example whenever it has
+  every required parameter, so modules whose parameters depend on each other
+  (`radon_demult type=parabolic x0= qmin= ...`, `attributes add name= expr=`)
+  complete to a usable line. Help text from docstrings has its whitespace collapsed.
 - Help for writing jobs: every module declares `examples` and per-action
   `action_help` (descriptor fields; README reference, `wiz modules NAME`). Hover
   shows the action's help, the parameters as a plain list (readable in Neovim)

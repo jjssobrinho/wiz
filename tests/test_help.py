@@ -5,6 +5,7 @@ import warnings
 import pytest
 
 from wiz import WizError
+from wiz.adapters import find_program
 from wiz.job import load_job
 from wiz.lsp import analysis
 from wiz.runtime import JobError, list_modules, load_modules
@@ -39,6 +40,8 @@ PRELUDE = ("in file=shots.wiz\n"
                          ids=lambda x: x[1].splitlines()[0])
 def test_every_example_validates(ws, example):
     name, text = example
+    if name == "radon_demult" and find_program("sfradon", "madagascar")[0] is None:
+        pytest.skip("Madagascar's sfradon not found")
     job = ws / "example.job"
     job.write_text(("" if text.startswith("in ") else PRELUDE) + text + "\n")
     flow = load_job(job)

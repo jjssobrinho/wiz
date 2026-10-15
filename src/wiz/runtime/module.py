@@ -494,7 +494,7 @@ class Module:
         if cls.help:
             return cls.help
         doc = (cls.__doc__ or "").strip()
-        return doc.split("\n\n")[0].replace("\n", " ") if doc else ""
+        return " ".join(doc.split("\n\n")[0].split()) if doc else ""
 
     # -- configuration --------------------------------------------------------
     def configure(self, action: str | None = None, /, *, base_dir=None, **values) -> None:

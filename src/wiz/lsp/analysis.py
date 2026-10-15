@@ -429,15 +429,16 @@ class _P:
 
 
 def _snippet_for(cls: type[Module], action: str | None) -> tuple[str, str]:
-    """(label, snippet) inserting the module with its required params as tab stops
-    (none required: those of its first example), each holding the value the
-    first example gives it (selected, so typing replaces it)."""
+    """(label, snippet) inserting the module with the parameters of its first
+    example as tab stops, each holding the example's value (selected, so typing
+    replaces it); the required parameters only if there is no example, or it
+    lacks one of them."""
     label = f"{cls.name} {action}" if action else cls.name
     example = cls.examples_for(action)[:1]
     shown = {t.text: t.value for t in tokenize(example[0].splitlines()[0], 1)
              if t.kind == "param"} if example else {}
     names = [p.name for p in cls.all_params() if p.required and p.applies_to(action)]
-    params = [_P(n) for n in (names or list(shown))]
+    params = [_P(n) for n in (list(shown) if shown and set(names) <= set(shown) else names)]
 
     def stop(i: int, name: str) -> str:
         value = shown.get(name, "")

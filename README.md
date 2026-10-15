@@ -371,6 +371,38 @@ qcamp from=wb_twt to=wb_twt+200 out=rms_wb
 qcamp from=100 to=400 out=rms_model vector=MODEL summary=rms.csv
 ```
 
+### `radon_demult`
+
+Radon demultiple (Madagascar sfradon): forward transform, a mask at cut=, and the inverse back to the gather's offsets. Parabolic Radon expects NMO-corrected gathers. (trace behavior `1:1`; requires gathers)
+
+| parameter | type | default | description |
+|-----------|------|---------|-------------|
+| `type` | str | `parabolic` | parabolic: moveout q at the reference offset x0, for NMO-corrected gathers; linear: slowness p (tau-p) (one of `parabolic`, `linear`) |
+| `x0` | float |  | reference offset of q (parabolic; required) |
+| `qmin` | float |  | smallest moveout at x0 (parabolic) |
+| `qmax` | float |  | largest moveout at x0 (parabolic) |
+| `nq` | int |  | number of q values (parabolic) |
+| `pmin` | float |  | smallest slowness (linear) |
+| `pmax` | float |  | largest slowness (linear) |
+| `np` | int |  | number of p values (linear) |
+| `cut` **required** | float |  | q (ms) or p (s/km) separating primaries (below) from multiples (above): after NMO with primary velocities multiples are under-corrected, at larger moveout |
+| `taper` | float | `0.0` | width of the cosine ramp centered on cut (same units); the two keep= sides get complementary weights |
+| `keep` | str | `multiples` | which side of cut the inverse rebuilds (for data minus multiples, subtract keep=multiples with traces compute) (one of `multiples`, `primaries`) |
+| `inversion` | str | `hires` | hires: least squares plus sparseness sharpening (sfradon's default; about 10 times slower than ls); ls: damped least squares; adjoint: no inversion (one of `hires`, `ls`, `adjoint`) |
+| `eps` | float | `1.0` | damping of the least-squares inverse (hires, ls) |
+| `ns` | int | `1` | number of sharpening cycles (hires) |
+| `niter` | int | `100` | conjugate-gradient iterations (hires) |
+| `tol` | float | `1e-06` | inversion tolerance (hires) |
+| `perc` | float | `50.0` | percentage for sharpening (hires) |
+| `fact` | float | `0.5` | factor for sharpening (hires) |
+| `vector` | vector | `TRACE` | the vector to transform |
+| `out` **required** | str |  | new vector receiving the result |
+
+```
+radon_demult type=parabolic x0=3000 qmin=-100 qmax=500 nq=121 cut=60 taper=20 out=MULT
+radon_demult type=linear pmin=-0.5 pmax=0.5 np=101 cut=0.1 keep=primaries out=PRIM_RT
+```
+
 ### `sort`
 
 Sort traces by keys; the first key defines the gathers. (trace behavior `barrier` (param-dependent))
@@ -608,9 +640,22 @@ program is installed: on `PATH`, in `$CWPROOT/bin` (SU) or in `$RSFROOT/bin`
 reason.
 
 wiz ships descriptors for these programs:
-* SU: `sugain`, `sufilter`, `sumute`, `sunmo`, `sufxdecon`, `sudipfilt`, `sushw`,
-  `sustack`
+* SU: `sugain`, `sufilter`, `sumute`, `sunmo`, `sufxdecon`, `sudipfilt`, `suradon`,
+  `sushw`, `sustack`
 * Madagascar: `sfbandpass`, `sffxdecon`, `sfmutter`, `sfagc`
+
+`radon_demult` is a native module built on the same pipes: per gather it runs
+Madagascar's `sfradon` forward, masks the model at `cut=` (cosine taper centered
+on it, complementary weights for `keep=multiples` and `keep=primaries`) and runs
+the inverse back to the gather's own offsets, read from the `offset` attribute
+through an offset file, so gathers need not be regular. Parabolic Radon expects
+NMO-corrected gathers; the run log gives each gather's model energy on both sides
+of the cut.
+
+```
+radon_demult type=parabolic x0=3000 qmin=-100 qmax=500 nq=121 cut=60 taper=20 out=MULT
+traces compute name=PRIM expr=TRACE-MULT
+```
 
 The traces travel through pipes.
 * SU programs get SU traces, with headers converted back from wiz units. Only

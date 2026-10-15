@@ -23,7 +23,7 @@ from ..runtime.errors import ParamError
 from ..runtime.gather import Gather, StreamInfo
 from ..runtime.module import Module, Param
 from ..sorting import runs
-from ..su import SU_KEYS, decode_headers, su_attribute_specs, su_dt_us
+from ..su import SU_KEYS, decode_headers, su_attribute_specs, su_dt_us, wiz_type
 from . import rsf
 from .descriptor import NOT_WRITABLE, WIZ_ID_FIELDS, Descriptor, command_value
 from .pipe import Counters, Pipe, run
@@ -49,6 +49,12 @@ class AdapterModule(Module):
         self.lossy: set[str] = set()
 
     def configure(self, action=None, /, *, base_dir=None, **values) -> None:
+        for spec in self.descriptor.params:      # before the generic choices= check
+            if spec.refused and values.get(spec.name) is not None:
+                msg = spec.refusal(values[spec.name])
+                if msg is not None:
+                    raise ParamError(self.name, spec.name, f"parameter {spec.name!r}: "
+                                     f"{spec.name}={values[spec.name]} {msg}", at_value=True)
         super().configure(action, base_dir=base_dir, **values)
         self.given = {k for k, v in values.items() if v is not None}
 
@@ -66,13 +72,24 @@ class AdapterModule(Module):
     def program(self) -> str:
         return self.descriptor.program
 
-    def command(self) -> list[str]:
+    def command(self, g: Gather | None = None) -> list[str]:
         """The program's command line: the descriptor's fixed_args, then the
         parameters set in the job only, in
         descriptor order; a table's columns are written row by row
-        (tnmo=.. vnmo=.. tnmo=.. vnmo=..), each row's values once."""
+        (tnmo=.. vnmo=.. tnmo=.. vnmo=..), each row's values once. For a program
+        that groups traces itself (descriptor ensemble:), the group key defaults
+        to the gather key (set at validation) and, given gather g, the group size
+        to g's trace count."""
         d = self.descriptor
         args = [self.executable, *d.fixed_args]
+        size = d.ensemble.size
+        if g is not None and size is not None:
+            if size not in self.given:
+                args.append(f"{size}={g.ntr}")
+            elif g.ntr > self.values[size]:
+                raise WizError(f"{self.program}: gather {g.key} has {g.ntr} traces, more "
+                               f"than {size}={self.values[size]}; raise {size}= (or leave "
+                               f"it out: it then follows each gather's size)")
         done: set[str] = set()
         for spec in d.params:
             if spec.name in done or spec.name not in self.given:
@@ -151,6 +168,7 @@ class AdapterModule(Module):
         if bad:
             raise WizError(f"{self.program} would write header(s) {bad}, which cannot be "
                            f"read back (not SU fields, or managed by wiz)")
+        self._ensemble_key(info)
         absent = [f for f in self.read if f not in info.attributes and f in SU_KEYS]
         if absent:
             self.warn(f"{self.program} reads header(s) {', '.join(absent)}, which the "
@@ -174,6 +192,33 @@ class AdapterModule(Module):
             _cut_order(out, f)
         self._grouping(info, out)
         return out
+
+    def _ensemble_key(self, info: StreamInfo) -> None:
+        """A program grouping traces by a key parameter (ensemble: key) must group
+        exactly by wiz's gathers: the parameter defaults to the gather key."""
+        param = self.descriptor.ensemble.key
+        if param is None:
+            return
+        primary = info.sort_keys[0].lstrip("-") if info.sort_keys else None
+        given = self.values.get(param) if param in self.given else None
+        if given is not None:
+            if primary is not None and given != primary:
+                raise ParamError(self.name, param, f"parameter {param!r}: {self.program} "
+                                 f"groups traces by {param}={given}, but the stream's "
+                                 f"gathers are by {primary}; leave {param}= out (it then "
+                                 f"follows the gathers) or sort by {given}", at_value=True)
+            return
+        if primary is None:
+            raise WizError(f"{self.program} groups traces by {param}=, and the stream has "
+                           f"no gather key to default to; add a sort, or set {param}=")
+        if primary not in SU_KEYS or wiz_type(primary) != "i32":
+            raise WizError(f"{self.program} groups traces by {param}= (an integer SU header "
+                           f"field), but the stream's gathers are by {primary!r}, which is "
+                           f"not one; sort by an integer SU field such as cdp, or set "
+                           f"{param}=")
+        self.values[param] = primary
+        self.given.add(param)
+        self.read = self._fields(self.descriptor.headers_read)
 
     def _grouping(self, info: StreamInfo, out: StreamInfo) -> None:
         """Whether output traces still form gathers (after _cut_order on out).
@@ -286,7 +331,7 @@ class AdapterModule(Module):
         ids = self._ids(g)
         recs = {}
         for name in self._vectors_run(g):
-            parts = run(self.command(), self.program, self._payload(g, name, ids),
+            parts = run(self.command(g), self.program, self._payload(g, name, ids),
                         SuParser(g.nt, self.program), self.log, self.counters)
             recs[name] = _concat(parts, g.nt)
         if self.descriptor.trace_behavior == "1:1":

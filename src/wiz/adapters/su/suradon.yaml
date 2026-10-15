@@ -1,0 +1,51 @@
+# Checked against `sudoc suradon` and su/main/transforms/suradon.c.
+# Only the choose= values whose output has one trace per input trace: 1, 2 and 3
+# write nx traces with the input headers copied back (tracl, tracr rewritten).
+# choose=0 writes np Radon traces and choose=4 turns Radon traces into offsets:
+# refused. pmin/pmax/dp/pmula/pmulb/lagc are read in ms (the source divides by
+# 1000*g(offref)), so they pass through unchanged. suradon groups traces itself by
+# cdpkey and sizes its arrays by nxmax: both follow wiz's gathers unless set
+# (ensemble). Source quirk: ninterp is read twice and defaults to 1 when not given,
+# despite the self-doc's 0.
+program: suradon
+package: su
+help: Radon (parabolic, Foster/Mosher or linear tau-p) estimate or removal of multiples, per gather; for NMO-corrected gathers.
+mode: gather
+trace_behavior: "1:1"
+ensemble: {key: cdpkey, size: nxmax}
+params:
+  - name: choose
+    type: int
+    default: 2
+    choices: [1, 2, 3]
+    help: "1 data minus multiples; 2 estimate of multiples; 3 forward and reverse transform"
+    refused:
+      0: "returns Radon-domain traces (np per gather), not one trace per input trace; use radon_demult for a 1:1 Radon demultiple (transform-domain output will come with the planned transform modules)"
+      4: "turns Radon-domain traces back into offsets, so its input is not a gather of traces; use radon_demult for a 1:1 Radon demultiple (transform-domain input will come with the planned transform modules)"
+  - {name: igopt, type: int, default: 1, choices: [1, 2, 3, 4], help: "1 parabolic (offset**2); 2 Foster/Mosher pseudo-hyperbolic; 3 linear tau-p (offset); 4 linear tau-p on abs(offset)"}
+  - {name: offref, type: float, units: m, default: 2000.0, help: reference maximum offset of the minimum and maximum moveouts}
+  - {name: interoff, type: float, units: m, default: 0.0, help: intercept offset of the tau-p times}
+  - {name: pmin, type: float, units: ms, default: -200.0, help: minimum moveout at the reference offset}
+  - {name: pmax, type: float, units: ms, default: 400.0, help: maximum moveout at the reference offset}
+  - {name: dp, type: float, units: ms, default: 16.0, help: moveout increment at the reference offset}
+  - {name: anderson, type: int, default: 1, choices: [0, 1], help: "1 p values in ms of moveout; 0 in horizontal slowness"}
+  - {name: pmula, type: float, units: ms, default: 80.0, help: moveout at the reference offset where multiples begin at maximum time}
+  - {name: pmulb, type: float, units: ms, default: 200.0, help: moveout at the reference offset where multiples begin at zero time}
+  - {name: depthref, type: float, units: m, default: 500.0, help: reference depth of the Foster/Mosher transform}
+  - {name: nwin, type: int, default: 1, help: "number of windows through the mute zone (more than 1: the mute time comes from muts, traces sorted by offset)"}
+  - {name: f1, type: float, units: Hz, default: 60.0, help: high-end frequency before the taper}
+  - {name: f2, type: float, units: Hz, default: 80.0, help: high-end frequency}
+  - {name: prewhite, type: float, default: 0.1, help: prewhitening factor in percent}
+  - {name: ltaper, type: int, default: 7, help: taper of the tau-p mute (integer)}
+  - {name: cdpkey, type: str, kind: su_key, help: "header defining an ensemble (default: the stream's gather key, so suradon groups exactly like wiz)"}
+  - {name: offkey, type: str, kind: su_key, default: offset, help: header with the spatial position (read as an integer)}
+  - {name: nxmax, type: int, help: "maximum traces per ensemble (default: each gather's trace count)"}
+  - {name: ninterp, type: int, help: "traces to interpolate between input traces before the transform (suradon reads 1 when not given)"}
+  - {name: freq1, type: float, units: Hz, default: 4.0, help: low-end frequency for picking (not zero)}
+  - {name: freq2, type: float, units: Hz, default: 20.0, help: high-end frequency for picking}
+  - {name: lagc, type: int, units: ms, default: 400, help: length of the AGC operator for picking}
+  - {name: lent, type: int, default: 5, help: length of the time smoother for the picker (samples)}
+  - {name: lenx, type: int, default: 7, help: length of the space smoother for the picker (samples)}
+  - {name: xopt, type: int, default: 1, choices: [0, 1], help: "1 differences for the spatial derivative (irregular spacing); 0 FFT (regular, at least 16 traces)"}
+headers_read: [ns, dt, $cdpkey, $offkey, muts]
+headers_written: [tracl, tracr]

@@ -56,7 +56,13 @@ def test_modules_at_line_start(ws):
     # required parameters as tab stops, holding the values of the first example
     assert items["in"].insert == "in file=${1:shots.wiz}" and items["in"].snippet
     assert items["traces compute"].insert == "traces compute name=${1:PRIM} expr=${2:TRACE-MODEL}"
-    assert items["attributes add"].insert == "attributes add name=${1:t_direct}"
+    # the parameters of the first example (a usable line), not only the required name=
+    assert items["attributes add"].insert == ("attributes add name=${1:t_direct} "
+                                              "expr=${2:abs(offset)/1.5} units=${3:ms}")
+    # x0/qmin/qmax/nq are required only for type=parabolic, so the example fills them in
+    assert items["radon_demult"].insert == (
+        "radon_demult type=${1:parabolic} x0=${2:3000} qmin=${3:-100} qmax=${4:500} "
+        "nq=${5:121} cut=${6:60} taper=${7:20} out=${8:MULT}")
     assert items["sort"].insert == "sort keys=${1:fldr,offset}"
     # nothing required: the parameters of the first example
     assert items["mute"].insert == ("mute side=${1:above} time=${2:wb_twt-100} taper=${3:50} "

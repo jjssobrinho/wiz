@@ -26,8 +26,8 @@ from wiz.su import decode_headers, trace_dtype, wiz2su
 
 SU_DIR = BUILTIN_DIRS[0]
 SCHEMA = Path(__file__).resolve().parents[1] / "docs" / "adapter.schema.json"
-CURATED = ["sudipfilt", "sufilter", "sufxdecon", "sugain", "sumute", "sunmo", "sushw",
-           "sustack"]
+CURATED = ["sudipfilt", "sufilter", "sufxdecon", "sugain", "sumute", "sunmo", "suradon",
+           "sushw", "sustack"]
 NTR, PER, NT = 12, 4, 64
 
 
@@ -217,6 +217,9 @@ CASES = {   # program: (wiz parameters, the same on SU's command line, headers t
     "sufxdecon": ({"ntrw": 4, "ntrf": 2, "fmax": 60.0}, ["ntrw=4", "ntrf=2", "fmax=60"], []),
     "sudipfilt": ({"dx": 200.0, "slopes": [-0.5, 0, 0.5], "amps": [0, 1, 0]},
                   ["dx=200", "slopes=-0.0005,0,0.0005", "amps=0,1,0"], []),
+    "suradon": ({"choose": 2, "pmin": -100.0, "pmax": 400.0, "dp": 20.0, "offref": 700.0},
+                ["choose=2", "pmin=-100", "pmax=400", "dp=20", "offref=700"],
+                ["tracl", "tracr"]),
     "sushw": ({"key": ["fldr", "ep"], "a": [7, 3], "b": [0, 1]},
               ["key=fldr,ep", "a=7,3", "b=0,1"], ["fldr", "ep"]),
     "sustack": ({}, [], ["cdp", "nhs", "tracl", "offset"]),
@@ -343,3 +346,70 @@ def test_draft_su_with_sudoc(su, tmp_path):
     wagc = next(p for p in data["params"] if p["name"] == "wagc")
     assert wagc["units"] == "s" and wagc["default"] == 0.5
     assert data["headers_read"] == ["delrt", "mark", "offset"]
+
+
+# ----------------------------------------------------------------------------
+# suradon: refused choose= values, ensembles following the gathers
+# ----------------------------------------------------------------------------
+def _suradon_class():
+    from wiz.adapters.module import make_module_class
+    return make_module_class(load_descriptor(SU_DIR / "suradon.yaml"), "/bin/suradon")
+
+
+@pytest.mark.parametrize("choose, msg", [
+    ("0", "choose=0 returns Radon-domain traces (np per gather), not one trace per input "
+          "trace; use radon_demult"),
+    ("4", "choose=4 turns Radon-domain traces back into offsets"),
+])
+def test_suradon_refuses_choose_values_that_change_the_traces(choose, msg):
+    with pytest.raises(wiz.WizError, match=msg.replace("(", r"\(").replace(")", r"\)")):
+        _suradon_class()(choose=choose)
+    with pytest.raises(wiz.WizError, match="5 is not one of"):
+        _suradon_class()(choose="5")
+    assert _suradon_class()(choose="3").values["choose"] == 3
+
+
+def test_suradon_ensemble_follows_the_gathers(data):
+    src, _ = data                                    # 3 cdps x 4 traces, sorted by cdp
+    m = _suradon_class()()
+    Flow([In(file=str(src)), m]).validate(static=True)
+    assert m.values["cdpkey"] == "cdp" and "cdp" in m.read
+    from wiz.runtime import Gather
+    g = Gather((100,), {"cdp": np.full(4, 100, np.int32)}, np.zeros((4, NT), np.float32))
+    cmd = m.command(g)
+    assert "cdpkey=cdp" in cmd and "nxmax=4" in cmd
+    m = _suradon_class()(nxmax="3")
+    Flow([In(file=str(src)), m]).validate(static=True)
+    with pytest.raises(wiz.WizError, match="gather \\(100,\\) has 4 traces, more than "
+                                           "nxmax=3; raise nxmax="):
+        m.command(g)
+
+
+def test_suradon_ensemble_key_mismatch(data, tmp_path):
+    src, _ = data
+    with pytest.raises(wiz.WizError, match="suradon groups traces by cdpkey=fldr, but the "
+                                           "stream's gathers are by cdp"):
+        Flow([In(file=str(src)), _suradon_class()(cdpkey="fldr")]).validate(static=True)
+    from wiz.modules.sort import Sort
+    with pytest.raises(wiz.WizError, match="gathers are by 'wb', which is not one"):
+        Flow([In(file=str(src)), Sort(keys="wb"), _suradon_class()()]).validate(static=True)
+
+
+@pytest.mark.parametrize("extra, msg", [
+    ({"ensemble": {"key": "k"}, "mode": "stream"}, "ensemble is for SU programs in gather mode"),
+    ({"ensemble": {"key": "n"}}, "key 'n' must name a str parameter with kind: su_key"),
+    ({"ensemble": {"size": "k"}}, "size 'k' must name an int parameter"),
+    ({"ensemble": {"what": "k"}}, "ensemble must be a mapping"),
+])
+def test_ensemble_descriptor_checks(extra, msg):
+    params = [{"name": "k", "type": "str", "kind": "su_key"}, {"name": "n", "type": "int"}]
+    with pytest.raises(wiz.WizError, match=msg):
+        parse_descriptor({**_desc(mode="gather", params=params), **extra})
+
+
+def test_refused_descriptor_checks():
+    with pytest.raises(wiz.WizError, match="a refused value is also one of the choices"):
+        parse_descriptor(_desc(params=[{"name": "c", "type": "int", "choices": [0, 1],
+                                        "refused": {0: "no"}}]))
+    with pytest.raises(wiz.WizError, match="refused must map values to messages"):
+        parse_descriptor(_desc(params=[{"name": "c", "type": "int", "refused": [0]}]))

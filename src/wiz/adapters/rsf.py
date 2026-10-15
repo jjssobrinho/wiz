@@ -70,8 +70,8 @@ def parse_header(text: str) -> dict[str, str]:
     return out
 
 
-def decode(raw: bytes, shape: tuple[int, int], program: str) -> np.ndarray:
-    """The samples of an RSF stream from stdout, checked against the input shape."""
+def read_stream(raw: bytes, program: str) -> tuple[dict[str, str], np.ndarray]:
+    """(header, samples as (n2*n3*..., n1)) of an RSF stream from stdout, any shape."""
     pos = raw.find(SEPARATOR)
     if pos < 0:
         raise WizError(f"{program}: output is not an RSF stream (no header separator "
@@ -81,7 +81,6 @@ def decode(raw: bytes, shape: tuple[int, int], program: str) -> np.ndarray:
     if fmt != "native_float" or hdr.get("esize", "4") != "4":
         raise WizError(f"{program}: output data_format={fmt} esize={hdr.get('esize')}, "
                        f"expected native_float with esize=4")
-    ntr, nt = shape
     try:
         n1 = int(hdr.get("n1", "0"))
         n2 = 1
@@ -89,14 +88,34 @@ def decode(raw: bytes, shape: tuple[int, int], program: str) -> np.ndarray:
             n2 *= int(hdr.get(f"n{k}", "1"))
     except ValueError as e:
         raise WizError(f"{program}: bad axis length in output header: {e}") from None
-    if (n1, n2) != (nt, ntr):
-        raise WizError(f"{program}: output shape n1={n1} x {n2} traces differs from the "
-                       f"input n1={nt} x {ntr} traces (the output must keep the shape)")
     body = raw[pos + len(SEPARATOR):]
-    if len(body) != 4 * nt * ntr:
+    if len(body) != 4 * n1 * n2:
         raise WizError(f"{program}: output has {len(body)} data bytes, expected "
-                       f"{4 * nt * ntr} for n1={nt} x {ntr} traces")
-    return np.frombuffer(body, dtype="<f4").reshape(ntr, nt).copy()
+                       f"{4 * n1 * n2} for n1={n1} x {n2} traces")
+    return hdr, np.frombuffer(body, dtype="<f4").reshape(n2, n1).copy()
+
+
+def decode(raw: bytes, shape: tuple[int, int], program: str) -> np.ndarray:
+    """The samples of an RSF stream from stdout, checked against the input shape."""
+    _, data = read_stream(raw, program)
+    ntr, nt = shape
+    if data.shape != (ntr, nt):
+        raise WizError(f"{program}: output shape n1={data.shape[1]} x {data.shape[0]} traces "
+                       f"differs from the input n1={nt} x {ntr} traces (the output must "
+                       f"keep the shape)")
+    return data
+
+
+def write_file(path, values: np.ndarray) -> None:
+    """A 1-D RSF file pair: the header at path, the float32 samples at path + '@'."""
+    from pathlib import Path
+
+    path = Path(path)
+    binary = path.with_name(path.name + "@")
+    v = np.ascontiguousarray(values, dtype="<f4")
+    binary.write_bytes(v.tobytes())
+    path.write_text(f'n1={v.size} d1=1 o1=0 esize=4 data_format="native_float" '
+                    f'in={shlex.quote(str(binary))}\n')
 
 
 class Collector:

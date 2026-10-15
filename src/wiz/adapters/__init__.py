@@ -23,7 +23,7 @@ from .descriptor import Descriptor, DescriptorError, load_descriptor
 from .module import AdapterModule, make_module_class
 
 __all__ = ["AdapterModule", "Unavailable", "UNAVAILABLE", "load_adapters", "find_executable",
-           "descriptor_dirs"]
+           "find_program", "descriptor_dirs"]
 
 log = logging.getLogger("wiz.adapters")
 BUILTIN_DIRS = [Path(__file__).parent / "su", Path(__file__).parent / "rsf"]
@@ -51,19 +51,25 @@ def descriptor_dirs() -> list[Path]:
 
 def find_executable(d: Descriptor) -> tuple[str | None, str]:
     """(absolute path, '') of a descriptor's program, or (None, reason)."""
-    found = shutil.which(d.program)
+    return find_program(d.program, d.package)
+
+
+def find_program(program: str, package: str) -> tuple[str | None, str]:
+    """(absolute path, '') of an SU ("su") or Madagascar ("madagascar") program
+    on PATH or in $CWPROOT/bin / $RSFROOT/bin, or (None, reason)."""
+    found = shutil.which(program)
     if found:
         return str(Path(found).resolve()), ""
-    var = ROOT_VARS[d.package]
+    var = ROOT_VARS[package]
     root = os.environ.get(var)
     if root:
-        found = shutil.which(d.program, path=str(Path(root) / "bin"))
+        found = shutil.which(program, path=str(Path(root) / "bin"))
         if found:
             return str(Path(found).resolve()), ""
         where = f"${var}/bin ({var}={root})"
     else:
         where = f"${var}/bin ({var} is not set)"
-    return None, f"{d.program} not found on PATH or in {where}"
+    return None, f"{program} not found on PATH or in {where}"
 
 
 def load_adapters() -> None:

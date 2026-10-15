@@ -31,6 +31,12 @@
          "properties": {"attribute": {"$ref": "#/$defs/identifier"},
                         "tolerance": {"type": "number", "minimum": 0}}}
       ]
+    },
+    "ensemble": {
+      "description": "SU programs in gather mode that group traces themselves: key names the su_key parameter they group by (unset: the stream's gather key), size the int parameter bounding the traces per group (unset: each gather's trace count)",
+      "type": "object", "minProperties": 1, "additionalProperties": false,
+      "properties": {"key": {"$ref": "#/$defs/identifier"},
+                     "size": {"$ref": "#/$defs/identifier"}}
     }
   },
   "allOf": [
@@ -38,7 +44,9 @@
      "then": {"properties": {"mode": {"const": "gather"}, "trace_behavior": {"const": "1:1"},
                              "headers_read": {"maxItems": 0},
                              "headers_written": {"maxItems": 0}}},
-     "else": {"not": {"required": ["axis2"]}}}
+     "else": {"not": {"required": ["axis2"]}}},
+    {"if": {"required": ["ensemble"]},
+     "then": {"properties": {"package": {"const": "su"}, "mode": {"const": "gather"}}}}
   ],
   "$defs": {
     "identifier": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
@@ -61,7 +69,10 @@
         "kind": {"enum": ["plain", "su_key"],
                  "description": "su_key: the value names an SU header key (strs: several)"},
         "table": {"$ref": "#/$defs/identifier",
-                  "description": "column of a table: one row per job-file line, written to the command line row by row (e.g. sunmo tnmo=/vnmo= per cdp)"}
+                  "description": "column of a table: one row per job-file line, written to the command line row by row (e.g. sunmo tnmo=/vnmo= per cdp)"},
+        "refused": {"type": "object", "minProperties": 1,
+                    "additionalProperties": {"type": "string", "minLength": 1},
+                    "description": "values the program accepts but wiz refuses, each with the message shown (e.g. suradon choose=0: its output is not one trace per input trace)"}
       },
       "allOf": [
         {"if": {"properties": {"units": {"const": "s"}}, "required": ["units"]},

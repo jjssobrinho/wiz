@@ -27,10 +27,10 @@ WIZ_ID_FIELDS = ("unass0", "unass1")    # carry wiz_id through SU programs
 NOT_WRITABLE = frozenset(DATASET_FIELDS) | set(WIZ_ID_FIELDS)
 
 _TOP_KEYS = {"program", "package", "help", "mode", "trace_behavior", "params",
-             "headers_read", "headers_written", "axis2", "review", "fixed_args"}
+             "headers_read", "headers_written", "axis2", "review", "fixed_args", "ensemble"}
 _REQUIRED_TOP = ("program", "package", "help", "mode", "trace_behavior")
 _PARAM_KEYS = {"name", "type", "default", "required", "choices", "units", "help", "kind",
-               "table"}
+               "table", "refused"}
 
 
 class DescriptorError(WizError):
@@ -48,6 +48,15 @@ class ParamSpec:
     help: str = ""
     kind: str = "plain"
     table: str | None = None
+    refused: tuple[tuple[str, str], ...] = ()   # (value as written, message)
+
+    def refusal(self, value) -> str | None:
+        """The message for a refused value (compared as written, numbers by value)."""
+        text = str(value).strip()
+        for v, msg in self.refused:
+            if text == v or _same_number(text, v):
+                return msg
+        return None
 
     @property
     def seconds(self) -> bool:
@@ -75,6 +84,15 @@ class Axis2:
 
 
 @dataclass(frozen=True)
+class Ensemble:
+    """An SU program that groups traces itself (e.g. suradon by cdpkey=): key names
+    the su_key parameter it groups by (default: the stream's gather key), size the
+    int parameter bounding the traces per group (default: each gather's count)."""
+    key: str | None = None
+    size: str | None = None
+
+
+@dataclass(frozen=True)
 class Descriptor:
     program: str
     package: str
@@ -87,6 +105,7 @@ class Descriptor:
     axis2: Axis2 = field(default_factory=Axis2)
     review: bool = False        # a draft (wiz adapter draft-su/-rsf): never registered
     fixed_args: tuple[str, ...] = ()    # always on the command line, e.g. half=n
+    ensemble: Ensemble = field(default_factory=Ensemble)
     path: str | None = None
 
     def spec(self, name: str) -> ParamSpec | None:
@@ -181,6 +200,7 @@ def parse_descriptor(data, where: str = "descriptor") -> Descriptor:
     headers_read = fields("headers_read")
     headers_written = fields("headers_written")
 
+    ensemble = _ensemble(data.get("ensemble"), data, by_name, fail)
     axis2 = Axis2()
     if data["package"] == "madagascar":
         if data["mode"] != "gather":
@@ -197,7 +217,8 @@ def parse_descriptor(data, where: str = "descriptor") -> Descriptor:
                       mode=data["mode"], trace_behavior=data["trace_behavior"],
                       params=params, headers_read=headers_read,
                       headers_written=headers_written, axis2=axis2,
-                      review=data.get("review", False), fixed_args=tuple(fixed), path=where)
+                      review=data.get("review", False), fixed_args=tuple(fixed),
+                      ensemble=ensemble, path=where)
 
 
 def _param(p, i: int, fail) -> ParamSpec:
@@ -237,10 +258,18 @@ def _param(p, i: int, fail) -> ParamSpec:
     choices = p.get("choices")
     if choices is not None and not isinstance(choices, list):
         fail(f"{where}: choices must be a list")
+    refused = p.get("refused") or {}
+    if not isinstance(refused, dict) or not all(isinstance(m, str) and m
+                                                for m in refused.values()):
+        fail(f"{where}: refused must map values to messages")
+    if choices is not None and any(any(str(c) == str(v) or _same_number(str(c), str(v))
+                                       for c in choices) for v in refused):
+        fail(f"{where}: a refused value is also one of the choices")
     spec = ParamSpec(name=name, type=p["type"], default=p.get("default"),
                      required=bool(p.get("required", False)),
                      choices=tuple(choices) if choices is not None else None,
-                     units=units, help=str(p.get("help", "")), kind=kind, table=table)
+                     units=units, help=str(p.get("help", "")), kind=kind, table=table,
+                     refused=tuple((str(v), m) for v, m in refused.items()))
     try:
         param = spec.to_param()
         if param.default is not None:
@@ -248,6 +277,38 @@ def _param(p, i: int, fail) -> ParamSpec:
     except WizError as e:
         fail(f"{where}: {e}")
     return spec
+
+
+def _same_number(a: str, b: str) -> bool:
+    try:
+        return float(a) == float(b)
+    except ValueError:
+        return False
+
+
+def _ensemble(v, data, by_name, fail) -> Ensemble:
+    if v is None:
+        return Ensemble()
+    if data["package"] != "su" or data["mode"] != "gather":
+        fail("ensemble is for SU programs in gather mode")
+    if not isinstance(v, dict) or not v or set(v) - {"key", "size"}:
+        fail(f"ensemble must be a mapping with key: and/or size:, got {v!r}")
+    key, size = v.get("key"), v.get("size")
+    if key is not None:
+        p = by_name.get(key)
+        if p is None or p.kind != "su_key" or p.type != "str":
+            fail(f"ensemble: key {key!r} must name a str parameter with kind: su_key")
+        if p.default is not None:
+            fail(f"ensemble: parameter {key!r} must have no default (it defaults to the "
+                 f"stream's gather key)")
+    if size is not None:
+        p = by_name.get(size)
+        if p is None or p.type != "int":
+            fail(f"ensemble: size {size!r} must name an int parameter")
+        if p.default is not None:
+            fail(f"ensemble: parameter {size!r} must have no default (it defaults to the "
+                 f"number of traces of each gather)")
+    return Ensemble(key, size)
 
 
 def _axis2(v, fail) -> Axis2:
