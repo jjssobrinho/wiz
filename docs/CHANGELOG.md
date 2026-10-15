@@ -23,6 +23,11 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
   replacing an existing output.
 
 ### External programs
+- `workers=N` for `radon_demult` and every gather-mode adapter (SU gather mode,
+  Madagascar): N gathers through their programs at once, results and log in
+  input order and identical to one worker; programs killed if the flow fails.
+  On 10 Marmousi CMPs, `radon_demult` 25.6 s -> 4.8 s and `suradon` 3.2 s -> 0.7 s
+  with `workers=10`. Shared helper `wiz.runtime.parallel.OrderedWorkers`.
 - `suradon` adapter (SU, gather mode, 1:1): `choose=1/2/3`; 0 and 4 change the
   traces and are refused, pointing to `radon_demult`. Checked against the program
   run directly.

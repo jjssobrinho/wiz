@@ -26,7 +26,8 @@ from ..sorting import runs
 from ..su import SU_KEYS, decode_headers, su_attribute_specs, su_dt_us, wiz_type
 from . import rsf
 from .descriptor import NOT_WRITABLE, WIZ_ID_FIELDS, Descriptor, command_value
-from .pipe import Counters, Pipe, run
+from ..runtime.parallel import OrderedWorkers
+from .pipe import Counters, Pipe, Running, run
 from .sutrace import SuParser, decode_ids, encode_gather, id_mismatch
 
 ADAPTER_PARAMS = (
@@ -34,6 +35,9 @@ ADAPTER_PARAMS = (
     Param("out", "str", allow_none=True,
           help="vector receiving the program's output (default: replace vector)"),
 )
+WORKERS = Param("workers", "int", default=1,
+                help="gathers processed at once (program runs in parallel); the results "
+                     "and the log are the same as with 1")
 
 
 class AdapterModule(Module):
@@ -46,6 +50,8 @@ class AdapterModule(Module):
         super().__init__(*args, **kwargs)
         self.counters = Counters()
         self.pipes: list[Pipe] = []
+        self.running = Running()        # gather mode: programs in flight, killed on abort
+        self.pool: OrderedWorkers | None = None
         self.lossy: set[str] = set()
 
     def configure(self, action=None, /, *, base_dir=None, **values) -> None:
@@ -141,6 +147,9 @@ class AdapterModule(Module):
         self.written = self._fields(d.headers_written)
         self.read = self._fields(d.headers_read)
         self.info_in = info
+        if v.get("workers") is not None and v["workers"] < 1:
+            raise ParamError(self.name, "workers", "parameter 'workers': must be >= 1",
+                             at_value=True)
         if d.package == "su":
             out = self._validate_su(info)
         else:
@@ -247,24 +256,54 @@ class AdapterModule(Module):
 
     # -- execution ------------------------------------------------------------
     def process(self, g: Gather):
-        if self.descriptor.package == "madagascar":
-            yield self._run_rsf(g)
-        elif self.descriptor.mode == "gather":
-            out = self._run_su_gather(g)
+        if self.descriptor.mode == "stream":
+            yield from self._stream_push(g)
+            return
+        # gather mode (SU, every Madagascar program): prepare here, run the program
+        # (maybe on a worker thread), finish here in input order
+        rsf_ = self.descriptor.package == "madagascar"
+        job = self._prepare_rsf(g) if rsf_ else self._prepare_su(g)
+        execute = self._execute_rsf if rsf_ else self._execute_su
+        workers = self.values.get("workers") or 1
+        if workers == 1:
+            results = [(g, execute(*job))]
+        else:
+            if self.pool is None:
+                self.pool = OrderedWorkers(workers, self.program)
+            results = self.pool.push(g, execute, *job)
+        for done, result in results:
+            out = self._complete(done, result)
             if out is not None:
                 yield out
-        else:
-            yield from self._stream_push(g)
+
+    def _complete(self, g: Gather, result) -> Gather | None:
+        """Main thread, in input order: the output gather (None: no traces back)."""
+        if self.descriptor.package == "madagascar":
+            return self._complete_rsf(g, result)
+        return self._complete_su(g, result)
 
     def finish(self):
         if self.descriptor.package == "su" and self.descriptor.mode == "stream":
             yield from self._stream_finish()
+        if self.pool is not None:
+            try:
+                for done, result in self.pool.drain():
+                    out = self._complete(done, result)
+                    if out is not None:
+                        yield out
+            finally:
+                self.pool.close()
+                self.pool = None
         self._report()
 
     def abort(self) -> None:
         for p in self.pipes:
             p.abort()
         self.pipes = []
+        self.running.kill()
+        if self.pool is not None:
+            self.pool.close(cancel=True)
+            self.pool = None
 
     def _report(self) -> None:
         if self.lossy:
@@ -327,13 +366,23 @@ class AdapterModule(Module):
         return Gather(key, headers, vectors)
 
     # -- SU, gather mode ------------------------------------------------------
-    def _run_su_gather(self, g: Gather) -> Gather | None:
+    def _prepare_su(self, g: Gather) -> tuple:
+        """Main thread: ids, the command line and one payload per vector run."""
         ids = self._ids(g)
+        payloads = {name: self._payload(g, name, ids) for name in self._vectors_run(g)}
+        return self.command(g), payloads, ids, g.nt
+
+    def _execute_su(self, cmd, payloads, ids, nt) -> tuple[dict, np.ndarray]:
+        """Worker thread: run the program on each payload."""
         recs = {}
-        for name in self._vectors_run(g):
-            parts = run(self.command(g), self.program, self._payload(g, name, ids),
-                        SuParser(g.nt, self.program), self.log, self.counters)
-            recs[name] = _concat(parts, g.nt)
+        for name, payload in payloads.items():
+            parts = run(cmd, self.program, payload, SuParser(nt, self.program), self.log,
+                        self.counters, self.running)
+            recs[name] = _concat(parts, nt)
+        return recs, ids
+
+    def _complete_su(self, g: Gather, result) -> Gather | None:
+        recs, ids = result
         if self.descriptor.trace_behavior == "1:1":
             rec = recs[self.values["vector"]]
             err = id_mismatch(self.program, ids, decode_ids(rec["hdr"]))
@@ -465,7 +514,8 @@ class AdapterModule(Module):
         self.open_run = _keyed(chunk.subset(last), values[last.start])
 
     # -- Madagascar -----------------------------------------------------------
-    def _run_rsf(self, g: Gather) -> Gather:
+    def _prepare_rsf(self, g: Gather) -> tuple:
+        """Main thread: axis 2, the time origin and the RSF payload."""
         vec = self.values["vector"]
         o2, d2, label2 = rsf.axis2_values(self.program, g.headers, g.ntr,
                                           self.descriptor.axis2)
@@ -477,9 +527,15 @@ class AdapterModule(Module):
                                f"Madagascar time axis has a single origin o1")
             t0 = float(delrt[0]) if g.ntr else 0.0
         payload = rsf.encode(g.vectors[vec], self.info_in.dt, t0, o2, d2, label2)
+        return self.command(g), payload, (g.ntr, g.nt)
+
+    def _execute_rsf(self, cmd, payload, shape) -> np.ndarray:
+        """Worker thread: run the program and read its output."""
         collector = rsf.Collector()
-        run(self.command(), self.program, payload, collector, self.log, self.counters)
-        data = rsf.decode(collector.data(), (g.ntr, g.nt), self.program)
+        run(cmd, self.program, payload, collector, self.log, self.counters, self.running)
+        return rsf.decode(collector.data(), shape, self.program)
+
+    def _complete_rsf(self, g: Gather, data: np.ndarray) -> Gather:
         vectors = dict(g.vectors)
         vectors[self.out_name] = data
         return Gather(g.key, dict(g.headers), vectors)
@@ -490,7 +546,8 @@ def make_module_class(d: Descriptor, executable: str) -> type[AdapterModule]:
     attrs = {
         "name": d.program,
         "help": d.help,
-        "params": tuple(p.to_param() for p in d.params) + ADAPTER_PARAMS,
+        "params": (tuple(p.to_param() for p in d.params) + ADAPTER_PARAMS
+                   + ((WORKERS,) if d.mode == "gather" else ())),
         "trace_behavior": d.trace_behavior,
         "requires_gathers": d.mode == "gather",
         "descriptor": d,

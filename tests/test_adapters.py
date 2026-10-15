@@ -69,6 +69,8 @@ PROGRAMS = {
                     "help: fails\n"),
     "sufake_fail_g": ("sufake_fail", "package: su\nmode: gather\ntrace_behavior: '1:1'\n"
                       "help: fails\n"),
+    "sufake_sleep_g": ("sufake_sleep", "package: su\nmode: gather\ntrace_behavior: '1:1'\n"
+                       "help: echoes after a pause\n"),
     "sufake_stack": ("sufake_stack", "package: su\nmode: stream\ntrace_behavior: reducing\n"
                      "help: stack by cdp\nheaders_read: [cdp]\n"),
     "sufake_stack_g": ("sufake_stack", "package: su\nmode: gather\ntrace_behavior: reducing\n"
@@ -571,3 +573,84 @@ def test_stream_program_killed_when_a_later_module_fails(fakes, tmp_path):
     procs = [p.proc for p in m.stream_pipes.values()]
     assert procs and all(p.poll() is not None for p in procs)
     assert m.pipes == []
+
+
+# ----------------------------------------------------------------------------
+# workers= (gather mode): programs run in parallel, results as with one worker
+# ----------------------------------------------------------------------------
+@pytest.mark.parametrize("program, values", [
+    ("sufake_scale_g", {"factor": 2.0}),
+    ("sufake_stack_g", {}),
+    ("sffake_scale", {"factor": 3.0}),
+])
+def test_workers_give_the_same_result(fakes, tmp_path, program, values):
+    src = tmp_path / "in.wiz"
+    make_data(src, ntr=24, per=3)
+    one, _, _ = run_flow(src, tmp_path / "one.wiz", adapter(program, **values))
+    many, stats, _ = run_flow(src, tmp_path / "many.wiz", adapter(program, workers=3, **values))
+    assert many.ntr == one.ntr
+    np.testing.assert_array_equal(many.vector("TRACE"), one.vector("TRACE"))
+    for name in one.attributes(hidden=True):
+        np.testing.assert_array_equal(many.header(name), one.header(name), err_msg=name)
+    st = next(s for s in stats if s.name == program)
+    assert st.processes == 8                        # one per gather, as with one worker
+
+
+def test_workers_keep_the_order_when_later_gathers_finish_first(fakes, tmp_path, monkeypatch):
+    src = tmp_path / "in.wiz"
+    make_data(src, ntr=12, per=3)                   # cdp 100..103: the first sleeps longest
+    monkeypatch.setenv("FAKE_SLEEP_BY_CDP", "0.1")
+    log = tmp_path / "w.log"
+    out, _, _ = run_flow(src, tmp_path / "o.wiz", adapter("sufake_sleep_g", workers=4),
+                         log_path=log)
+    np.testing.assert_array_equal(out.header("cdp"), np.repeat([100, 101, 102, 103], 3))
+    np.testing.assert_array_equal(out.vector("TRACE"), wiz.open(src).vector("TRACE"))
+
+
+def test_workers_failure_reports_the_program(fakes, tmp_path):
+    src = tmp_path / "in.wiz"
+    make_data(src)
+    with pytest.raises(WizError, match="sufake_fail_g failed with exit status 3"):
+        run_flow(src, tmp_path / "o.wiz", adapter("sufake_fail_g", workers=3))
+
+
+def test_workers_programs_killed_when_the_flow_fails(fakes, tmp_path, monkeypatch):
+    import time
+    from wiz.runtime import Module
+
+    class BoomOnThird(Module):
+        name = "boom3"
+
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            self.seen = 0
+
+        def process(self, g):
+            self.seen += 1
+            if self.seen == 3:
+                raise WizError("boom")
+            yield g
+
+    src = tmp_path / "in.wiz"
+    make_data(src, ntr=12, per=3)
+    monkeypatch.setenv("FAKE_SLEEP", "30")          # gathers 1 and 2 are still running
+    m = adapter("sufake_sleep_g", workers=4)
+    start = time.perf_counter()
+    with pytest.raises(WizError, match="boom"):
+        run_flow(src, tmp_path / "o.wiz", BoomOnThird(), m)
+    assert time.perf_counter() - start < 10         # killed, not waited for
+    assert m.pool is None and not m.running._pipes
+
+
+def test_workers_parameter(fakes, tmp_path):
+    assert "workers" in {p["name"] for p in get_module("sufake_scale_g").describe()["params"]}
+    assert "workers" not in {p["name"] for p in get_module("sufake_scale").describe()["params"]}
+    src = tmp_path / "in.wiz"
+    make_data(src)
+    with pytest.raises(WizError, match="parameter 'workers': must be >= 1"):
+        Flow([In(file=str(src)), adapter("sufake_scale_g", workers=0)]).validate()
+    with pytest.raises(WizError, match="the name is reserved"):
+        from wiz.adapters.descriptor import parse_descriptor
+        parse_descriptor({"program": "x", "package": "su", "help": "x", "mode": "gather",
+                          "trace_behavior": "1:1",
+                          "params": [{"name": "workers", "type": "int"}]})

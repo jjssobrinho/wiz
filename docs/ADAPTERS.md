@@ -184,4 +184,21 @@ Headers are not sent; every attribute (and `wiz_id`) passes through unchanged.
 ## Instrumentation
 
 The run summary adds, for each adapter step, the number of processes started and
-the total time spent inside them.
+the total time spent inside them (summed over processes, so with `workers=` it can
+exceed the step's elapsed time).
+
+## Parallel gathers (`workers=`)
+
+Every gather-mode adapter (SU `mode: gather` and every Madagascar program), and
+`radon_demult`, takes `workers=N` (default 1; the name is reserved in
+descriptors): up to N gathers run through their programs at once. Payloads, ids
+and command lines are prepared in order in the main thread, only the program runs
+happen on worker threads (the work is in the external processes), and results are
+checked, logged and passed on in input order, so the output and the log are the
+same as with one worker. At most 2 x N gathers are in flight. A failing gather
+fails the run with its program's message; if the flow fails elsewhere, the
+programs still running are killed.
+
+```
+radon_demult x0=3000 qmin=-100 qmax=600 nq=141 cut=60 out=MULT workers=10
+```

@@ -250,3 +250,33 @@ def test_needs_gathers(tmp_path):
         w.append(np.zeros((2, NT), np.float32), {"offset": np.array([0, 1], np.float32)})
     with pytest.raises(WizError, match="requires gathers"):
         Flow([In(file=tmp_path / "u.wiz"), RadonDemult(**PARAMS)]).validate(static=True)
+
+
+@needs_sfradon
+def test_workers_same_output_and_log(tmp_path):
+    xs = [offsets(25.0, seed) for seed in range(6)]
+    data = np.concatenate([sum(parts(x)) for x in xs]).astype(np.float32)
+    with wiz.DatasetWriter(tmp_path / "six.wiz", nt=NT, dt=DT, t0=0.0, sorted_by=["cdp"]) as w:
+        w.define("offset", "f32", units="m")
+        w.append(data, {"cdp": np.repeat(np.arange(6), NX).astype(np.int32),
+                        "offset": np.concatenate(xs).astype(np.float32)})
+    ds = wiz.open(tmp_path / "six.wiz")
+    results, logs = [], []
+    for workers in (1, 3):
+        log = tmp_path / f"w{workers}.log"
+        cap = Capture()
+        stats = Flow([In(file=ds.path), RadonDemult(**PARAMS, workers=workers), cap]).run(
+            progress_interval=1e9, log_path=log)
+        results.append(gathers(cap))
+        logs.append([ln.split(" ", 2)[2] for ln in log.read_text().splitlines()
+                     if "radon_demult: gather" in ln])
+        assert next(s for s in stats if s.name == "radon_demult").processes == 12
+    np.testing.assert_array_equal(results[0], results[1])
+    assert logs[0] == logs[1] and len(logs[0]) == 6        # same lines, same order
+    assert not list((tmp_path).glob("wiz-radon-*"))
+
+
+def test_workers_must_be_positive(tmp_path):
+    ds = make_cmps(tmp_path / "a.wiz")
+    with pytest.raises(WizError, match="parameter 'workers': must be >= 1"):
+        Flow([In(file=ds.path), RadonDemult(**PARAMS, workers=0)]).validate(static=True)

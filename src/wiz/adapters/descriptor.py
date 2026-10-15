@@ -22,7 +22,7 @@ PARAM_TYPES = ("int", "float", "str", "bool", "ints", "floats", "strs")
 UNITS = ("s", "ms", "Hz", "m", "m/s", "none")
 KINDS = ("plain", "su_key")
 ADAPTER_PARAMS = ("vector", "out")      # added to every adapter module
-RESERVED = frozenset(ADAPTER_PARAMS) | {"drop", "base_dir"}
+RESERVED = frozenset(ADAPTER_PARAMS) | {"drop", "base_dir", "workers"}   # workers: gather mode
 WIZ_ID_FIELDS = ("unass0", "unass1")    # carry wiz_id through SU programs
 NOT_WRITABLE = frozenset(DATASET_FIELDS) | set(WIZ_ID_FIELDS)
 

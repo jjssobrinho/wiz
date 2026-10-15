@@ -397,6 +397,7 @@ Radon demultiple (Madagascar sfradon): forward transform, a mask at cut=, and th
 | `fact` | float | `0.5` | factor for sharpening (hires) |
 | `vector` | vector | `TRACE` | the vector to transform |
 | `out` **required** | str |  | new vector receiving the result |
+| `workers` | int | `1` | gathers transformed at once (sfradon processes in parallel); the results and the log are the same as with 1 |
 
 ```
 radon_demult type=parabolic x0=3000 qmin=-100 qmax=500 nq=121 cut=60 taper=20 out=MULT
@@ -650,7 +651,10 @@ on it, complementary weights for `keep=multiples` and `keep=primaries`) and runs
 the inverse back to the gather's own offsets, read from the `offset` attribute
 through an offset file, so gathers need not be regular. Parabolic Radon expects
 NMO-corrected gathers; the run log gives each gather's model energy on both sides
-of the cut.
+of the cut. Most of the time is `sfradon`'s high-resolution inversion (about 2.5 s
+per 57-trace gather; `inversion=ls` is about 18 times faster): `workers=N` runs N
+gathers at once, with the same output and log (gather-mode adapters take it too;
+docs/ADAPTERS.md, *Parallel gathers*).
 
 ```
 radon_demult type=parabolic x0=3000 qmin=-100 qmax=500 nq=121 cut=60 taper=20 out=MULT

@@ -18,6 +18,7 @@ so gathers need not be regular. Checked against system/seismic/Mradon.c:
 """
 from __future__ import annotations
 
+import os
 import shutil
 import tempfile
 
@@ -25,10 +26,11 @@ import numpy as np
 
 from ..adapters import find_program, rsf
 from ..adapters.descriptor import _atom
-from ..adapters.pipe import Counters, run
+from ..adapters.pipe import Counters, Running, run
 from ..dataset import WizError, is_vector_name
 from ..runtime import Gather, Module, Param, register_module
 from ..runtime.errors import ParamError
+from ..runtime.parallel import OrderedWorkers
 from .mute import TAPER_SHAPES
 
 PROGRAM = "sfradon"
@@ -84,12 +86,18 @@ class RadonDemult(Module):
         Param("fact", "float", default=0.5, help="factor for sharpening (hires)"),
         Param("vector", "vector", default="TRACE", help="the vector to transform"),
         Param("out", "str", required=True, help="new vector receiving the result"),
+        Param("workers", "int", default=1,
+              help="gathers transformed at once (sfradon processes in parallel); the "
+                   "results and the log are the same as with 1"),
     )
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.counters = Counters()
+        self.running = Running()            # sfradon processes, killed on abort
+        self.pool: OrderedWorkers | None = None
         self.tmpdir: str | None = None
+        self.seq = 0                        # gathers prepared (names their offset files)
         self.shares: list[float] = []       # multiples-side share of model energy, per gather
 
     # -- instrumentation (read by Flow.run) -----------------------------------
@@ -135,6 +143,8 @@ class RadonDemult(Module):
         self.lo, self.hi, self.n, self.units = self._axis()
         if v["taper"] < 0:
             self._fail("taper", "must be >= 0")
+        if v["workers"] < 1:
+            self._fail("workers", "must be >= 1")
         if not self.lo <= v["cut"] <= self.hi:
             self.warn(f"cut={v['cut']:g} is outside the model axis [{self.lo:g}, "
                       f"{self.hi:g}] {self.units}: one side is empty", "cut", at_value=True)
@@ -213,43 +223,68 @@ class RadonDemult(Module):
                            f"Madagascar time axis has a single origin o1")
         return float(delrt[0]) if g.ntr else 0.0
 
-    def process(self, g: Gather):
-        v = self.values
+    def _prepare(self, g: Gather) -> tuple:
+        """Main thread: the gather's offset file (one per gather in flight) and the
+        forward payload; errors here stop the flow at this gather."""
         if self.tmpdir is None:
             self.tmpdir = tempfile.mkdtemp(prefix="wiz-radon-")
-        offsets = f"{self.tmpdir}/offsets.rsf"
+        self.seq += 1
+        offsets = f"{self.tmpdir}/offsets_{self.seq}.rsf"
         rsf.write_file(offsets, np.asarray(g.headers["offset"], dtype=np.float64))
-        dt, t0 = self.info.dt, self._t0(g)
+        t0 = self._t0(g)
+        payload = rsf.encode(g.vectors[self.values["vector"]], self.info.dt, t0, 0.0, 1.0,
+                             "offset")
+        return offsets, payload, t0, g.ntr, g.nt
 
-        payload = rsf.encode(g.vectors[v["vector"]], dt, t0, 0.0, 1.0, "offset")
-        collector = rsf.Collector()
-        run(self.forward_command(offsets), PROGRAM, payload, collector, self.log,
-            self.counters)
-        hdr, model = rsf.read_stream(collector.data(), PROGRAM)
-        if model.shape != (self.n, g.nt):
-            raise WizError(f"{self.name}: {PROGRAM} returned a model of {model.shape[0]} x "
-                           f"{model.shape[1]} samples, expected {self.n} x {g.nt}")
+    def _transform(self, offsets: str, payload: bytes, t0: float, ntr: int, nt: int):
+        """Worker thread: forward, mask, inverse. (result, multiples share, total)."""
+        try:
+            collector = rsf.Collector()
+            run(self.forward_command(offsets), PROGRAM, payload, collector, self.log,
+                self.counters, self.running)
+            hdr, model = rsf.read_stream(collector.data(), PROGRAM)
+            if model.shape != (self.n, nt):
+                raise WizError(f"{self.name}: {PROGRAM} returned a model of {model.shape[0]}"
+                               f" x {model.shape[1]} samples, expected {self.n} x {nt}")
+            energy = (model.astype(np.float64) ** 2).sum(axis=1)
+            mult, total = float((energy * self.multiples_weight()).sum()), float(energy.sum())
+            masked = (model * self.weights()[:, None]).astype(np.float32)
+            payload = rsf.encode(masked, self.info.dt, t0, float(hdr.get("o2", 0)),
+                                 float(hdr.get("d2", 1)), "p")
+            collector = rsf.Collector()
+            run(self.inverse_command(offsets, ntr), PROGRAM, payload, collector, self.log,
+                self.counters, self.running)
+            data = rsf.decode(collector.data(), (ntr, nt), PROGRAM)
+        finally:
+            for f in (offsets, offsets + "@"):
+                try:
+                    os.unlink(f)
+                except OSError:
+                    pass
+        return data, (mult / total if total > 0 else 0.0), total
 
-        w = self.multiples_weight()
-        energy = (model.astype(np.float64) ** 2).sum(axis=1)
-        mult, total = float((energy * w).sum()), float(energy.sum())
-        share = mult / total if total > 0 else 0.0
+    def _complete(self, g: Gather, result) -> Gather:
+        """Main thread, in input order: log the gather and attach the result."""
+        v = self.values
+        data, share, total = result
         self.shares.append(share)
         self.log.info("%s: gather %s: model energy primaries side (%s < %g %s) %.1f%%, "
                       "multiples side %.1f%% (total %.3g)", self.name, g.key,
                       "q" if v["type"] == "parabolic" else "p", v["cut"], self.units,
                       100 * (1 - share), 100 * share, total)
-
-        masked = (model * self.weights()[:, None]).astype(np.float32)
-        payload = rsf.encode(masked, dt, t0, float(hdr.get("o2", 0)),
-                             float(hdr.get("d2", 1)), "p")
-        collector = rsf.Collector()
-        run(self.inverse_command(offsets, g.ntr), PROGRAM, payload, collector, self.log,
-            self.counters)
-        data = rsf.decode(collector.data(), (g.ntr, g.nt), PROGRAM)
         vectors = dict(g.vectors)
         vectors[v["out"]] = data
-        yield Gather(g.key, dict(g.headers), vectors)
+        return Gather(g.key, dict(g.headers), vectors)
+
+    def process(self, g: Gather):
+        job = self._prepare(g)
+        if self.values["workers"] == 1:
+            yield self._complete(g, self._transform(*job))
+            return
+        if self.pool is None:
+            self.pool = OrderedWorkers(self.values["workers"], self.name)
+        for done, result in self.pool.push(g, self._transform, *job):
+            yield self._complete(done, result)
 
     def _cleanup(self) -> None:
         if self.tmpdir is not None:
@@ -257,12 +292,22 @@ class RadonDemult(Module):
             self.tmpdir = None
 
     def finish(self):
+        if self.pool is not None:
+            try:
+                for done, result in self.pool.drain():
+                    yield self._complete(done, result)
+            finally:
+                self.pool.close()
+                self.pool = None
         self._cleanup()
         if self.shares:
             self.log.info("%s: %d gathers, median model energy on the multiples side "
                           "%.1f%% (%d %s runs)", self.name, len(self.shares),
                           100 * float(np.median(self.shares)), self.processes, PROGRAM)
-        return ()
 
     def abort(self) -> None:
+        self.running.kill()
+        if self.pool is not None:
+            self.pool.close(cancel=True)
+            self.pool = None
         self._cleanup()

@@ -24,11 +24,20 @@ _CHUNK = 1 << 16
 
 
 class Counters:
-    """Per-module instrumentation of external programs."""
+    """Per-module instrumentation of external programs (safe across threads)."""
 
     def __init__(self):
         self.processes = 0
         self.seconds = 0.0          # wall time from start to exit, summed over processes
+        self._lock = threading.Lock()
+
+    def started(self) -> None:
+        with self._lock:
+            self.processes += 1
+
+    def ran(self, seconds: float) -> None:
+        with self._lock:
+            self.seconds += seconds
 
 
 class Pipe:
@@ -55,7 +64,7 @@ class Pipe:
                                          stderr=subprocess.PIPE)
         except OSError as e:
             raise WizError(f"{program}: cannot start {self.cmdline}: {e}") from None
-        counters.processes += 1
+        counters.started()
         self.threads = [threading.Thread(target=f, name=f"{program}-{f.__name__}", daemon=True)
                         for f in (self._write, self._read, self._stderr)]
         for t in self.threads:
@@ -129,7 +138,7 @@ class Pipe:
         for t in self.threads:
             t.join()
         self.rc = self.proc.wait()
-        self.counters.seconds += time.perf_counter() - self.start
+        self.counters.ran(time.perf_counter() - self.start)
         self.check()                    # a parse error killed the program: report it
         if self.rc != 0:
             raise self.failure()
@@ -168,12 +177,42 @@ class Pipe:
             t.join(timeout=5)
         if self.rc is None:
             self.rc = self.proc.wait()
-            self.counters.seconds += time.perf_counter() - self.start
+            self.counters.ran(time.perf_counter() - self.start)
 
 
-def run(cmd: list[str], program: str, payload: bytes, parser, log, counters) -> list:
-    """Run a program once on a payload; the parser's results (concurrent I/O)."""
+class Running:
+    """The pipes started by run() and not finished yet, so an abort from another
+    thread (a failed flow) can kill programs that worker threads wait on."""
+
+    def __init__(self):
+        self._pipes: set[Pipe] = set()
+        self._lock = threading.Lock()
+        self.killed = False
+
+    def add(self, p: Pipe) -> None:
+        with self._lock:
+            if self.killed:
+                p._kill()
+            self._pipes.add(p)
+
+    def discard(self, p: Pipe) -> None:
+        with self._lock:
+            self._pipes.discard(p)
+
+    def kill(self) -> None:
+        with self._lock:
+            self.killed = True
+            for p in self._pipes:
+                p._kill()
+
+
+def run(cmd: list[str], program: str, payload: bytes, parser, log, counters,
+        running: Running | None = None) -> list:
+    """Run a program once on a payload; the parser's results (concurrent I/O).
+    With running=, the pipe is registered there while it runs."""
     p = Pipe(cmd, program, parser, log, counters)
+    if running is not None:
+        running.add(p)
     try:
         view = memoryview(payload)
         for a in range(0, len(view), 1 << 20):
@@ -182,6 +221,9 @@ def run(cmd: list[str], program: str, payload: bytes, parser, log, counters) -> 
     except BaseException:
         p.abort()
         raise
+    finally:
+        if running is not None:
+            running.discard(p)
 
 
 def _signal_name(n: int) -> str:
