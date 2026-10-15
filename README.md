@@ -156,7 +156,7 @@ WIZ_TEST_SU=/data/marm.su TMP=/tmp/qc wiz run examples/marmousi_qc.job
   nothing is buffered). `--dry-run` and the run summary show each step's behavior
   (`1:1`, `barrier`, `fused`, ...). Any
   other full sort spills to a temporary dataset (`tmpdir=`), removed afterwards.
-* `out` refuses to replace an existing output unless `overwrite=true`, writes
+* `out` replaces an existing output unless `overwrite=false`, writes
   atomically, keeps `wiz_id` and the stream's sort order, and records the job file
   and the full module list in the dataset history. A failed run leaves no output.
 * Errors point at the file position, e.g.
@@ -226,7 +226,7 @@ Write the stream to a wiz dataset or an SU file; gathers pass through. (trace be
 | `file` **required** | path |  | output path |
 | `format` | str |  | wiz or su; default from the extension (.su), else wiz (one of `wiz`, `su`) |
 | `drop_attributes` | keys |  | attributes to leave out |
-| `overwrite` | bool | `false` | replace an existing output |
+| `overwrite` | bool | `true` | replace an existing output (false: refuse) |
 | `vectors` | vectors |  | vectors to write (wiz output; default: all) |
 | `vector` | vector |  | the one vector an SU output exports (default: TRACE) |
 

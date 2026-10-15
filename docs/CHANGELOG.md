@@ -5,6 +5,10 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
 
 ## Unreleased
 
+### Modules
+- `out`: `overwrite` now defaults to `true`; set `overwrite=false` to refuse
+  replacing an existing output.
+
 ### Language server
 - Semantic highlighting: `wiz lsp` answers `textDocument/semanticTokens/full` and
   `/range`. Token types `module`, `action`, `parameter`, `vector`, `attribute`,

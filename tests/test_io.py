@@ -121,7 +121,7 @@ def test_wiz_identity(tmp_path):
     assert h["op"] == "wiz run" and h["job"] is None and h["step"] == 2
     assert h["log"] is None                     # Flow.run() without a log file
     assert h["flow"] == [f"in file={a.path} chunk=1000",
-                         f"out file={tmp_path / 'b.wiz'} overwrite=false", "capture"]
+                         f"out file={tmp_path / 'b.wiz'} overwrite=true", "capture"]
     # sorted input gives real gathers, passed through out unchanged
     assert [g.key for g in cap.gathers] == [(k,) for k in range(1, 7)]
     assert all(g.ntr == 20 for g in cap.gathers)
@@ -243,13 +243,13 @@ def test_su_selection_and_wiz_id(tmp_path):
 # ----------------------------------------------------------------------------
 # out options and failure handling
 # ----------------------------------------------------------------------------
-def test_out_refuses_existing_unless_overwrite(tmp_path):
+def test_out_overwrites_by_default(tmp_path):
     a = make_wiz(tmp_path / "a.wiz")
-    src = In(file=a.path)
-    run(src, Out(file=tmp_path / "b.wiz"))
+    run(In(file=a.path), Out(file=tmp_path / "b.wiz"))
+    run(In(file=a.path, select="list(fldr, 1)"), Out(file=tmp_path / "b.wiz"))
+    assert wiz.open(tmp_path / "b.wiz").ntr == 20
     with pytest.raises(WizError, match="already exists \\(set overwrite=true"):
-        Flow([In(file=a.path), Out(file=tmp_path / "b.wiz")]).validate()
-    run(In(file=a.path, select="list(fldr, 1)"), Out(file=tmp_path / "b.wiz", overwrite=True))
+        Flow([In(file=a.path), Out(file=tmp_path / "b.wiz", overwrite=False)]).validate()
     assert wiz.open(tmp_path / "b.wiz").ntr == 20
 
 
@@ -310,11 +310,15 @@ def test_wiz_run_end_to_end(tmp_path, capsys):
     assert ds.ntr == 30
     h = ds.meta["history"][-1]
     assert h["job"] == str(job.resolve())
-    assert h["flow"][1] == f"out file={tmp_path / 'qc.wiz'} overwrite=false"
+    assert h["flow"][1] == f"out file={tmp_path / 'qc.wiz'} overwrite=true"
     log = (tmp_path / "qc.log").read_text()
     assert "30 of 500 traces selected" in log and "wrote 30 traces" in log
 
-    # running again fails cleanly at validation, pointing at the file= value
+    # running again replaces the output; with overwrite=false it fails cleanly
+    # at validation, pointing at the file= value
+    assert main(["run", str(job)]) == 0
+    capsys.readouterr()
+    job.write_text(job.read_text().replace("out file=qc.wiz", "out file=qc.wiz overwrite=false"))
     assert main(["run", str(job)]) == 1
     err = capsys.readouterr().err
     assert f"{job}:4:10: out: parameter 'file':" in err and "already exists" in err
