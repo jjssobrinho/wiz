@@ -21,7 +21,16 @@ other Linux distributions differ only in step 1):
    ```bash
    sudo apt install python3 python3-venv python3-pip git
    ```
-2. **The code**, e.g. in `~/projects/wiz` (clone or copy your repository there).
+2. **The code**, from the private GitHub repository
+   [jjssobrinho/wiz](https://github.com/jjssobrinho/wiz). Cloning it needs an SSH
+   key registered with that GitHub account; on a new computer create one and add
+   it once (`gh auth login` offers to upload it, or paste `~/.ssh/id_ed25519.pub`
+   into GitHub *Settings > SSH and GPG keys*):
+   ```bash
+   ssh-keygen -t ed25519                      # accept the defaults
+   ssh -T git@github.com                      # "Hi jjssobrinho! ..." once the key is added
+   git clone git@github.com:jjssobrinho/wiz.git ~/projects/wiz
+   ```
 3. **A virtual environment with wiz, the language server and the test tools.**
    The `lsp` extra is the language server (`pygls`), `test` adds pytest and
    jsonschema. `-e` (editable) makes code changes take effect without
@@ -51,9 +60,13 @@ other Linux distributions differ only in step 1):
 7. **Optional programs**, found when installed:
    * Seismic Unix: set `CWPROOT` (its programs are run from `$CWPROOT/bin` or PATH).
    * Madagascar: set `RSFROOT` (`$RSFROOT/bin` or PATH).
-   * The SRME `adapt_*` modules: install the srme package into the same venv,
-     `~/.venvs/wiz/bin/pip install -e ~/projects/srme`. `wiz modules` then lists
-     them with source `srme`.
+   * The SRME `adapt_*` modules: clone the srme package (private repository
+     [jjssobrinho/srme](https://github.com/jjssobrinho/srme), same SSH key) and
+     install it into the same venv; `wiz modules` then lists them with source `srme`.
+     ```bash
+     git clone git@github.com:jjssobrinho/srme.git ~/projects/srme
+     ~/.venvs/wiz/bin/pip install -e ~/projects/srme
+     ```
 
    `wiz modules --all` shows every module and, for SU and Madagascar programs, the
    ones that were not found.
