@@ -159,6 +159,29 @@ def test_paths_favour_datasets(ws):
     assert labels(items) == ["c.wiz"] and items[0].insert == "$D/c.wiz"
 
 
+def test_merge_vec(ws, monkeypatch):
+    items = at(ws, "in file=a.wiz merge=|")
+    assert labels(items) == ["vec"] and items[0].snippet
+    assert items[0].insert == "vec(${1:path}, ${2:SOURCE}, ${3:NEW})"
+    # the path argument, also on an indented line with an unclosed vec(
+    job = "in file=a.wiz\n    merge=vec(other/|"
+    items = sorted(at(ws, job), key=lambda i: i.sort)
+    assert labels(items) == ["c.wiz", "d/"]
+    assert items[0].insert == "other/c.wiz" and items[0].start == len("    merge=vec(")
+    assert labels(at(ws, 'in file=a.wiz merge="vec( a|"')) == ["a.wiz"]
+    assert at(ws, 'in file=a.wiz merge="vec( a|"')[0].start == len('in file=a.wiz merge="vec( ')
+    monkeypatch.setenv("HOME", str(ws / "other"))
+    items = at(ws, "in file=a.wiz merge=vec(~/|")
+    assert labels(items) == ["c.wiz", "d/"] and by_label(items)["c.wiz"].insert == "~/c.wiz"
+    items = at(ws, "in file=a.wiz merge=vec($D/|", env={"D": str(ws / "other")})
+    assert "c.wiz" in labels(items) and by_label(items)["c.wiz"].insert == "$D/c.wiz"
+    # the source vector: the vectors of that dataset
+    items = at(ws, "in file=b.su merge=vec(other/c.wiz, T|")
+    assert labels(items) == ["TRACE"] and items[0].start == len("in file=b.su merge=vec(other/c.wiz, ")
+    assert at(ws, "in file=a.wiz merge=vec(nope.wiz, |") == []
+    assert at(ws, "in file=a.wiz merge=vec(b.su, TRACE, |") == []
+
+
 def test_variables_from_env_file_and_environment(ws, monkeypatch):
     (ws / "wiz.env").write_text("DATA=/data/marm\n")
     monkeypatch.setenv("WIZ_LSP_TEST_VAR", "1")

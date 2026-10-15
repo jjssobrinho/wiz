@@ -121,8 +121,6 @@ def _validated(prefix: str, path: str, env: Mapping[str, str]):
 def source_stream(ctx: Context, cls: type[Module], path: str, env) -> StreamInfo | None:
     """For a source module (no stream above it): the stream of the input its
     path parameter names, read statically (meta.json or the first SU header)."""
-    from ..modules.io import open_source, source_info
-
     if not cls.is_source:
         return None
     names = {p.name for p in cls.params if p.type == "path"}
@@ -130,18 +128,28 @@ def source_stream(ctx: Context, cls: type[Module], path: str, env) -> StreamInfo
         if tok.text not in names:
             continue
         value = tok.value[1:-1] if tok.quoted and tok.value.endswith('"') else tok.value
-        try:
-            if "$" in value:
-                value = expand_vars(value, env)[0]
-            f = Path(value).expanduser()
-            if not f.is_absolute():
-                f = _base_dir(path) / f
-            info = source_info(open_source(f, static=True))
-        except Exception:       # noqa: BLE001 - not there (yet): no stream
-            continue
-        info.origins = {n: {"file": str(f)} for n in [*info.attributes, *info.vectors]}
-        return info
+        info = _static_stream(value, path, env)
+        if info is not None:
+            return info
     return None
+
+
+def _static_stream(value: str, path: str, env) -> StreamInfo | None:
+    """The stream of the dataset or SU file at `value` (relative to the job),
+    read statically; None if it cannot be read."""
+    from ..modules.io import open_source, source_info
+
+    try:
+        if "$" in value:
+            value = expand_vars(value, env)[0]
+        f = Path(value).expanduser()
+        if not f.is_absolute():
+            f = _base_dir(path) / f
+        info = source_info(open_source(f, static=True))
+    except Exception:       # noqa: BLE001 - not there (yet): no stream
+        return None
+    info.origins = {n: {"file": str(f)} for n in [*info.attributes, *info.vectors]}
+    return info
 
 
 def _param_doc(p: dict) -> str:
@@ -452,6 +460,8 @@ def _complete_value(ctx: Context, cls, action, text, path, env, lines) -> list[I
         return [Item(c, "value", c, ctx.line, ctx.start, ctx.end) for c in choices]
     if p["type"] == "path":
         return _complete_path(ctx, path, env)
+    if ctx.key == "merge" and p["type"] == "str":
+        return _complete_merge(ctx, path, env)
 
     info = stream_before(text, path, ctx.block_start, env)
     if info is None:
@@ -545,8 +555,35 @@ def _complete_expr(ctx: Context, info, path) -> list[Item]:
     return out
 
 
-def _complete_path(ctx: Context, path: str, env) -> list[Item]:
-    typed = ctx.prefix
+_MERGE_SNIPPET = "vec(${1:path}, ${2:SOURCE}, ${3:NEW})"
+
+
+def _complete_merge(ctx: Context, path: str, env) -> list[Item]:
+    """merge=vec(path, SOURCE, NEW): the snippet, then paths, then the vectors
+    of the dataset the path names. NEW is a new name: nothing to offer."""
+    open_ = ctx.prefix.find("(")
+    if open_ < 0:
+        return [Item("vec", "snippet", _MERGE_SNIPPET, ctx.line, ctx.start, ctx.end,
+                     detail="vec(path, SOURCE_VECTOR, NEW_NAME)", snippet=True)]
+    args = ctx.prefix[open_ + 1:].split(",")
+    arg_start = ctx.start + len(ctx.prefix) - len(args[-1])
+    typed = args[-1].lstrip()
+    start = arg_start + len(args[-1]) - len(typed)
+    if len(args) == 1:
+        return _complete_path(ctx, path, env, typed, start)
+    if len(args) == 2:
+        info = _static_stream(args[0].strip(), path, env)
+        if info is not None:
+            return _names(ctx, info, path, info.vectors, "vector", start)
+    return []
+
+
+def _complete_path(ctx: Context, path: str, env, typed: str | None = None,
+                   start: int | None = None) -> list[Item]:
+    """Files and folders for the path typed so far (default: the whole value),
+    replacing from `start` to the cursor."""
+    if typed is None:
+        typed, start = ctx.prefix, ctx.start
     head, sep, partial = typed.rpartition("/")
     head_text = head + sep
     shown = head_text
@@ -579,7 +616,7 @@ def _complete_path(ctx: Context, path: str, env) -> list[Item]:
             rank, kind, label, detail = "2", "folder", name + "/", "directory"
         else:
             rank, kind, label, detail = "3", "file", name, ""
-        out.append(Item(label, kind, head_text + label, ctx.line, ctx.start, ctx.col,
+        out.append(Item(label, kind, head_text + label, ctx.line, start, ctx.col,
                         detail=detail, sort=rank + name.lower(), filter=head_text + label))
     return out
 
