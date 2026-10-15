@@ -89,6 +89,7 @@ These are the Neovim 0.11 defaults. The plugin adds no mappings.
 | `K`                   | hover: module and parameter documentation               |
 | `]d` / `[d`           | next / previous diagnostic                              |
 | `<C-w>d`              | show the diagnostic under the cursor in a float         |
+| `gra`                 | code action: apply the quick fix a diagnostic suggests  |
 | `:lua vim.diagnostic.setloclist()` | all diagnostics of the buffer in the location list |
 
 With `autocomplete`, wiz job buffers get `menuone,noinsert` added to
@@ -100,9 +101,12 @@ With `autocomplete`, wiz job buffers get `menuone,noinsert` added to
 `examples/marmousi_qc.job`, waits for the wiz client to attach, checks the
 filetype, ftplugin settings and syntax groups at several positions, and requests
 completion at an empty line (expects `in`), then types `ex` on an indented
-continuation line and expects the menu to open with `expr=` while the typed `ex` stays. It then opens a small job reading
+continuation line and expects the menu to open with `expr=` while the typed `ex` stays,
+and to open again after a typo is deleted. It then opens a small job reading
 `tests/data/v01.wiz` and checks with `vim.inspect_pos()` that a vector name
-carries `@lsp.type.vector.wizjob` and a `drop=` name `@lsp.mod.dropped.wizjob`.
+carries `@lsp.type.vector.wizjob` and a `drop=` name `@lsp.mod.dropped.wizjob`;
+finally it writes `traces compute TWICE=TRACE*2`, expects the "did you mean"
+diagnostic and applies its quick fix with `vim.lsp.buf.code_action()`.
 It exits non-zero on any failure.
 From the repository root:
 

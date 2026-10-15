@@ -5,6 +5,7 @@ import numpy as np
 
 from ..dataset import is_vector_name
 from ..runtime import Module, Param, register_module
+from ..runtime.module import format_value
 from ..runtime.errors import ParamError
 
 COMPUTE, COPY, RENAME, DELETE = ("compute",), ("copy",), ("rename",), ("delete",)
@@ -15,6 +16,19 @@ class Traces(Module):
     """Compute, copy, rename or delete vectors (sample arrays) in the stream."""
     name = "traces"
     actions = ("compute", "copy", "rename", "delete")
+    action_help = {
+        "compute": "Compute a new vector from an expression over vectors and attributes.",
+        "copy": "Copy a vector under a new name.",
+        "rename": "Rename a vector.",
+        "delete": "Delete vectors from the stream.",
+    }
+    examples = (
+        "traces compute name=PRIM expr=TRACE-MODEL",
+        "traces compute name=GAINED expr=TRACE*(offset/1000)**2",
+        "traces copy from=TRACE to=RAW",
+        "traces rename from=MODEL to=MULT",
+        "traces delete names=MODEL",
+    )
     params = (
         Param("name", "str", required=True, actions=COMPUTE, help="vector to create"),
         Param("expr", "expr", required=True, actions=COMPUTE,
@@ -31,6 +45,13 @@ class Traces(Module):
         super().__init__(*args, **kwargs)
         self.zero_denominators = 0
         self.ntr = 0
+
+    @classmethod
+    def suggest(cls, action, key, value):
+        """`traces compute PRIM=TRACE-MODEL` -> name=PRIM expr=TRACE-MODEL."""
+        if action == "compute" and is_vector_name(key) and isinstance(value, str):
+            return f"name={key} expr={format_value(value)}"
+        return None
 
     def _new_name(self, info, param: str, name: str) -> None:
         if not is_vector_name(name):

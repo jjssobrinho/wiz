@@ -16,6 +16,10 @@ from ..runtime.errors import ParamError
 class Qcamp(Module):
     """RMS amplitude between two times per trace, stored as a new attribute."""
     name = "qcamp"
+    examples = (
+        "qcamp from=wb_twt to=wb_twt+200 out=rms_wb",
+        "qcamp from=100 to=400 out=rms_model vector=MODEL summary=rms.csv",
+    )
     params = (
         Param("from", "expr", required=True, units="ms",
               help="window start in ms: a number, attribute or expression"),

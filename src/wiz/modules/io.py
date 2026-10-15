@@ -148,6 +148,11 @@ class _Merge:
 class In(Module):
     """Read traces from a wiz dataset or an SU file, optionally merging vectors of others."""
     name = "in"
+    examples = (
+        "in file=shots.wiz",
+        "in file=shots.su select=list(fldr, 1, 10, 55)",
+        "in file=shots.wiz merge=vec(model.wiz, TRACE, MODEL) match=fldr,tracf",
+    )
     is_source = True
     trace_behavior = "generating"
     params = (
@@ -343,6 +348,11 @@ class In(Module):
 class Out(Module):
     """Write the stream to a wiz dataset or an SU file; gathers pass through."""
     name = "out"
+    examples = (
+        "out file=result.wiz",
+        "out file=model.su vector=MODEL",
+        "out file=qc.wiz vectors=TRACE drop_attributes=wb_twt",
+    )
     params = (
         Param("file", "path", required=True, help="output path"),
         Param("format", "str", choices=("wiz", "su"),

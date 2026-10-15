@@ -23,6 +23,10 @@ from ..sorting import runs
 class List(Module):
     """Print attribute values per trace (or per gather); gathers pass through."""
     name = "list"
+    examples = (
+        "list keys=fldr,tracf,offset every=10",
+        "list keys=fldr,offset gathers=true",
+    )
     params = (
         Param("keys", "keys", required=True, help="attributes to print"),
         Param("every", "int", default=1,

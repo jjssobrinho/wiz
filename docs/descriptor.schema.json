@@ -13,14 +13,23 @@
     "identifier": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
     "module": {
       "type": "object",
-      "required": ["name", "help", "actions", "params", "action_params", "trace_behavior",
-                   "behavior_param_dependent", "requires_gathers", "is_source", "source"],
+      "required": ["name", "help", "actions", "action_help", "examples", "params",
+                   "action_params", "trace_behavior", "behavior_param_dependent",
+                   "requires_gathers", "is_source", "source"],
       "additionalProperties": false,
       "properties": {
         "name": {"$ref": "#/$defs/identifier"},
         "help": {"type": "string"},
         "actions": {"type": "array", "items": {"$ref": "#/$defs/identifier"},
                     "description": "job syntax `MODULE ACTION key=value ...`; empty if the module takes no action"},
+        "action_help": {
+          "type": "object",
+          "description": "one line of help per action (the module help where an action has none of its own)",
+          "propertyNames": {"$ref": "#/$defs/identifier"},
+          "additionalProperties": {"type": "string"}
+        },
+        "examples": {"type": "array", "items": {"type": "string", "minLength": 1},
+                     "description": "job-file examples, one module each (table rows on indented lines); with actions, each starts with `MODULE ACTION`"},
         "params": {"type": "array", "items": {"$ref": "#/$defs/param"},
                    "description": "every parameter, including those every module accepts (common)"},
         "action_params": {

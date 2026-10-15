@@ -79,7 +79,7 @@ async def _session(tmp_path):
             T.TextDocumentIdentifier(uri), T.Position(2, 0))), TIMEOUT)
         traces = next(i for i in comp.items if i.label == "traces compute")
         assert traces.insert_text_format == T.InsertTextFormat.Snippet
-        assert traces.text_edit.new_text == "traces compute name=${1} expr=${2}"
+        assert traces.text_edit.new_text == "traces compute name=${1:PRIM} expr=${2:TRACE-MODEL}"
 
         hov = await asyncio.wait_for(client.text_document_hover_async(T.HoverParams(
             T.TextDocumentIdentifier(uri), T.Position(1, len("sort keys=fl")))), TIMEOUT)
@@ -95,6 +95,30 @@ async def _session(tmp_path):
         # in (module, defaultLibrary), file (parameter), sort, keys, fldr (attribute)
         assert list(tokens.data) == [0, 0, 2, 0, 4, 0, 3, 4, 2, 0, 1, 0, 4, 0, 4,
                                0, 5, 4, 2, 0, 0, 5, 4, 4, 0]
+
+        # a quick fix: traces compute PRIM=... -> name=PRIM expr=...
+        assert list(result.capabilities.code_action_provider.code_action_kinds) == [
+            T.CodeActionKind.QuickFix]
+        fixme = "in file=a.wiz\ntraces compute PRIM=TRACE*2\n"
+        client.text_document_did_change(T.DidChangeTextDocumentParams(
+            T.VersionedTextDocumentIdentifier(uri=uri, version=4),
+            [T.TextDocumentContentChangeWholeDocument(text=fixme)]))
+        diag = await asyncio.wait_for(published.get(), TIMEOUT)
+        assert "did you mean name=PRIM expr=TRACE*2?" in diag.diagnostics[0].message
+        actions = await asyncio.wait_for(client.text_document_code_action_async(
+            T.CodeActionParams(T.TextDocumentIdentifier(uri),
+                               T.Range(T.Position(1, 0), T.Position(1, 0)),
+                               T.CodeActionContext(diagnostics=list(diag.diagnostics)))), TIMEOUT)
+        assert len(actions) == 1 and actions[0].kind == T.CodeActionKind.QuickFix
+        assert actions[0].title == "Replace with: name=PRIM expr=TRACE*2"
+        (edit,) = actions[0].edit.changes[uri]
+        assert edit.range == T.Range(T.Position(1, 15), T.Position(1, 27))
+        assert edit.new_text == "name=PRIM expr=TRACE*2"
+        actions = await asyncio.wait_for(client.text_document_code_action_async(
+            T.CodeActionParams(T.TextDocumentIdentifier(uri),
+                               T.Range(T.Position(0, 0), T.Position(0, 0)),
+                               T.CodeActionContext(diagnostics=[]))), TIMEOUT)
+        assert not actions                       # nothing to fix on line 1
 
         client.text_document_did_close(T.DidCloseTextDocumentParams(
             T.TextDocumentIdentifier(uri)))

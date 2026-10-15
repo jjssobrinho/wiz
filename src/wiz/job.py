@@ -317,13 +317,16 @@ def _statement(tokens: list, path: str) -> Step:
             if step.action is None and not step.params:
                 step.action, step.action_pos, step.action_span = tok[1], (tok[2], tok[3]), tok[5]
                 continue
-            hint = ""
+            hint, fix = "", None
             if tok[4] > 0:
                 hint = (f" (indented lines continue {step.module!r} from line {step.line}; "
                         f"start a new module at column 1)")
+            else:
+                hint, fix = _word_hint(step.module, step.action, tok[1], tok[5],
+                                       {t[1] for t in tokens if t[0] == "param"})
             raise JobError(path, tok[2], tok[3], step.module,
                            f"unexpected word {tok[1]!r}; parameters are written "
-                           f"key=value{hint}", tok[5])
+                           f"key=value{hint}", tok[5], fix)
         step.params.setdefault(tok[1], []).append(tok[2])
     return step
 
@@ -331,6 +334,22 @@ def _statement(tokens: list, path: str) -> Step:
 # ----------------------------------------------------------------------------
 # building flows
 # ----------------------------------------------------------------------------
+def _word_hint(module: str, action: str | None, word: str, span: Span, given,
+               cls: type[Module] | None = None) -> tuple[str, tuple[Span, str] | None]:
+    """(' (did you mean names=MODEL?)', fix) for a bare word where key=value
+    belongs, if the module (looked up in the registry unless given) knows and
+    that key is not given already."""
+    if cls is None:
+        load_modules()
+        cls = next((c for c in list_modules() if c.name == module), None)
+    if cls is None or (cls.actions and action not in cls.actions):
+        return "", None
+    meant = cls.suggest_word(action if cls.actions else None, word)
+    if meant is None or meant.partition("=")[0] in given:
+        return "", None
+    return f" (did you mean {meant}?)", (span, meant)
+
+
 def build_flow(steps: list[Step], path: str = "<job>",
                modules: Mapping[str, type[Module]] | None = None,
                base_dir=None) -> Flow:
@@ -427,9 +446,10 @@ def _check_action(cls: type[Module], st: Step, path: str) -> None:
     if not cls.actions:
         if st.action is not None:
             line, col = st.action_pos
+            hint, fix = _word_hint(st.module, None, st.action, st.action_span, st.params, cls)
             raise JobError(path, line, col, st.module,
-                           f"unexpected word {st.action!r}; parameters are written key=value",
-                           st.action_span)
+                           f"unexpected word {st.action!r}; parameters are written "
+                           f"key=value{hint}", st.action_span, fix)
         return
     choices = ", ".join(cls.actions)
     if st.action is None:

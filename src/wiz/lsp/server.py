@@ -128,6 +128,21 @@ def to_diagnostic(d: analysis.Diag, lines: list[str]) -> T.Diagnostic:
         source="wiz", related_information=related)
 
 
+def code_actions(uri: str, diags: list[analysis.Diag], lines: list[str],
+                 within: T.Range) -> list[T.CodeAction]:
+    """Quick fixes of the diagnostics that touch the requested lines."""
+    out = []
+    for d in diags:
+        if d.fix is None or not within.start.line <= d.line - 1 <= within.end.line:
+            continue
+        title, line, col, end_col, text = d.fix
+        edit = T.TextEdit(_range(lines, line, col - 1, end_col - 1), text)
+        out.append(T.CodeAction(title=title, kind=T.CodeActionKind.QuickFix,
+                                diagnostics=[to_diagnostic(d, lines)], is_preferred=True,
+                                edit=T.WorkspaceEdit(changes={uri: [edit]})))
+    return out
+
+
 def to_completion(item: analysis.Item, lines: list[str]) -> T.CompletionItem:
     return T.CompletionItem(
         label=item.label, kind=_KINDS.get(item.kind), detail=item.detail or None,
@@ -180,6 +195,13 @@ def create_server() -> WizLanguageServer:
         if md is None:
             return None
         return T.Hover(contents=T.MarkupContent(T.MarkupKind.Markdown, md))
+
+    @server.feature(T.TEXT_DOCUMENT_CODE_ACTION,
+                    T.CodeActionOptions(code_action_kinds=[T.CodeActionKind.QuickFix]))
+    def code_action(ls: WizLanguageServer, params: T.CodeActionParams):
+        uri = params.text_document.uri
+        text, path, lines = ls.document(uri)
+        return code_actions(uri, analysis.diagnostics(text, path), lines, params.range)
 
     @server.feature(T.TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL, LEGEND)
     def semantic_tokens_full(ls: WizLanguageServer, params: T.SemanticTokensParams):

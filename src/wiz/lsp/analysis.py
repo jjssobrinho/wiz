@@ -23,7 +23,7 @@ from ..job import build_flow, expand_vars, job_env, parse_job
 from ..runtime import Flow, JobError, Module, StreamInfo, list_modules, load_modules
 from ..runtime.module import NONE_WORD, format_value
 from ..select import FUNCTIONS as SELECT_FUNCTIONS
-from .context import NAME_CHARS, Context, blocks, context_at, word_around
+from .context import NAME_CHARS, Context, blocks, context_at, tokenize, word_around
 
 
 # ----------------------------------------------------------------------------
@@ -38,6 +38,8 @@ class Diag:
     severity: str = "error"             # "error" | "warning"
     related: list[tuple[str, int, int, int, str]] = field(default_factory=list)
     # (path, line, col, end_col, message), positions as above
+    fix: tuple[str, int, int, int, str] | None = None
+    # a quick fix: (title, line, col, end_col, replacement), positions as above
 
 
 @dataclass
@@ -170,23 +172,50 @@ def _param_doc(p: dict) -> str:
     return out + (f"\n\n{p['help']}" if p["help"] else "")
 
 
+def _param_line(p: dict) -> str:
+    """`key=default` [units] — help (required, choices, ...), one list item."""
+    head = f"`{p['name']}=`" if p["default"] is None else \
+        f"`{p['name']}={format_value(p['default'])}`"
+    notes = []
+    if p["required"]:
+        notes.append("**required**")
+    if p["units"]:
+        notes.append(p["units"])
+    tail = []
+    if p["choices"]:
+        tail.append("one of " + ", ".join(f"`{c}`" for c in p["choices"]))
+    if p["multiple"]:
+        tail.append("repeatable")
+    if p["table"]:
+        tail.append("table column: one row per line")
+    text = p["help"] + (f" ({'; '.join(tail)})" if tail else "")
+    return f"- {head}{' ' + ' · '.join(notes) if notes else ''} — {text}"
+
+
+def _examples_md(examples: list[str]) -> str:
+    if not examples:
+        return ""
+    label = "Example" if len(examples) == 1 else "Examples"
+    return f"\n\n{label}:\n```\n" + "\n".join(examples) + "\n```"
+
+
 def _module_doc(cls: type[Module], action: str | None = None) -> str:
+    """Hover and completion help: a plain list (it reads well as raw Markdown,
+    as Neovim shows it) and the module's examples."""
     d = cls.describe()
-    head = f"**{d['name']}{' ' + action if action else ''}** — {d['help']}"
+    title = f"{d['name']} {action}" if action else d["name"]
+    head = f"**{title}** — {cls._help_text(action)}"
     facts = ["source" if d["is_source"] else f"trace behavior `{d['trace_behavior']}`",
              f"from `{d['source']}`"]
+    parts = [head, " · ".join(facts)]
     if d["actions"] and not action:
-        facts.append("actions " + ", ".join(f"`{a}`" for a in d["actions"]))
+        parts.append("\n".join(f"- `{d['name']} {a}` — {d['action_help'][a]}"
+                                for a in d["actions"]))
     params = d["action_params"].get(action, d["params"]) if action else d["params"]
-    rows = ["| param | type | default | units | |", "|---|---|---|---|---|"]
-    for p in params:
-        if p["common"]:
-            continue
-        default = "" if p["default"] is None else f"`{format_value(p['default'])}`"
-        name = f"`{p['name']}`" + ("*" if p["required"] else "")
-        rows.append(f"| {name} | {p['type']} | {default} | {p['units'] or ''} | "
-                    f"{p['help'].replace('|', '/')} |")
-    return f"{head}\n\n{'; '.join(facts)}\n\n" + "\n".join(rows) + "\n\n\\* required"
+    lines = [_param_line(p) for p in params if not p["common"] and (action or not p["actions"])]
+    if lines:
+        parts.append("Parameters:\n" + "\n".join(lines))
+    return "\n\n".join(parts) + _examples_md(cls.examples_for(action))
 
 
 def _params_for(cls: type[Module], action: str | None) -> dict[str, dict]:
@@ -219,8 +248,12 @@ def _origin_text(origin: dict | None, path: str) -> str:
 # ----------------------------------------------------------------------------
 def _diag(e: JobError, severity: str = "error") -> Diag:
     s = e.span
+    fix = None
+    if getattr(e, "fix", None) is not None:
+        span, text = e.fix
+        fix = (f"Replace with: {text}", span.line, span.col, span.end_col, text)
     return Diag(s.line, s.col, s.end_col, e.msg if not e.module else f"{e.module}: {e.msg}",
-                severity)
+                severity, fix=fix)
 
 
 @dataclass
@@ -390,11 +423,28 @@ def complete(text: str, path: str, line: int, col: int,
     return _complete_value(ctx, cls, action, text, path, env, lines)
 
 
+@dataclass
+class _P:
+    name: str
+
+
 def _snippet_for(cls: type[Module], action: str | None) -> tuple[str, str]:
-    """(label, snippet) inserting the module with its required params as tab stops."""
+    """(label, snippet) inserting the module with its required params as tab stops
+    (none required: those of its first example), each holding the value the
+    first example gives it (selected, so typing replaces it)."""
     label = f"{cls.name} {action}" if action else cls.name
-    params = [p for p in cls.all_params() if p.required and p.applies_to(action)]
-    stops = " ".join(f"{p.name}=${{{i}}}" for i, p in enumerate(params, 1))
+    example = cls.examples_for(action)[:1]
+    shown = {t.text: t.value for t in tokenize(example[0].splitlines()[0], 1)
+             if t.kind == "param"} if example else {}
+    names = [p.name for p in cls.all_params() if p.required and p.applies_to(action)]
+    params = [_P(n) for n in (names or list(shown))]
+
+    def stop(i: int, name: str) -> str:
+        value = shown.get(name, "")
+        value = value.replace("\\", "\\\\").replace("$", "\\$").replace("}", "\\}")
+        return f"{name}=${{{i}:{value}}}" if value else f"{name}=${{{i}}}"
+
+    stops = " ".join(stop(i, p.name) for i, p in enumerate(params, 1))
     return label, (f"{label} {stops}" if stops else label)
 
 

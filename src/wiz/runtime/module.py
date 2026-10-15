@@ -362,6 +362,12 @@ class Module:
     help: ClassVar[str] = ""
     params: ClassVar[tuple[Param, ...]] = ()
     actions: ClassVar[tuple[str, ...]] = ()
+    # one-line help per action (job syntax `MODULE ACTION ...`); the module help otherwise
+    action_help: ClassVar[dict[str, str]] = {}
+    # job-file examples, one module each (table rows on indented lines); with
+    # actions, each starts with "NAME ACTION". The first one per action is quoted
+    # in errors and fills the placeholders of the editor snippet.
+    examples: ClassVar[tuple[str, ...]] = ()
     trace_behavior: ClassVar[str] = "1:1"
     requires_gathers: ClassVar[bool] = False
     is_source: ClassVar[bool] = False
@@ -448,6 +454,8 @@ class Module:
         params = cls.all_params()
         return {"name": cls.name, "help": cls._help_text(),
                 "actions": list(cls.actions),
+                "action_help": {a: cls._help_text(a) for a in cls.actions},
+                "examples": list(cls.examples),
                 "params": [p.describe() for p in params],
                 "action_params": {a: [p.describe() for p in params if p.applies_to(a)]
                                   for a in cls.actions},
@@ -458,7 +466,31 @@ class Module:
                 "source": module_source(cls)}
 
     @classmethod
-    def _help_text(cls) -> str:
+    def examples_for(cls, action: str | None = None) -> list[str]:
+        """The examples of one action (every example if action is None)."""
+        if action is None:
+            return list(cls.examples)
+        return [e for e in cls.examples if e.split()[1:2] == [action]]
+
+    @classmethod
+    def suggest(cls, action: str | None, key: str, value) -> str | None:
+        """For an unknown parameter key=value: the key=value text the user
+        probably meant (offered in the error and as an editor quick fix), or None."""
+        return None
+
+    @classmethod
+    def suggest_word(cls, action: str | None, word: str) -> str | None:
+        """For a bare word where key=value belongs (`traces delete MODEL`): the
+        key=value meant, when the action has exactly one required parameter."""
+        required = [p for p in cls.params if p.required and p.applies_to(action)]
+        if len(required) == 1:
+            return f"{required[0].name}={word}"
+        return None
+
+    @classmethod
+    def _help_text(cls, action: str | None = None) -> str:
+        if action is not None and action in cls.action_help:
+            return cls.action_help[action]
         if cls.help:
             return cls.help
         doc = (cls.__doc__ or "").strip()
@@ -485,6 +517,10 @@ class Module:
             if k not in declared:
                 close = difflib.get_close_matches(k, declared, n=1)
                 hint = f" (did you mean {close[0]!r}?)" if close else ""
+                fix = None if close else self.suggest(action, k, values[k])
+                if fix is not None:
+                    raise ParamError(self.name, k, f"unknown parameter {k!r}; did you mean "
+                                                   f"{fix}?", fix=fix)
                 known = ", ".join(p.name for p in params
                                   if p.applies_to(action)) or "none"
                 raise ParamError(self.name, k, f"unknown parameter {k!r}{hint}; "
@@ -500,9 +536,11 @@ class Module:
                 out[p.name] = p.convert_all(values[p.name], self.name, base_dir)
             elif p.required:
                 what = f"'{self.name} {action}'" if action else self.name
+                example = self.examples_for(action)[:1]
                 raise ParamError(self.name, p.name,
                                  f"missing required parameter {p.name!r}"
-                                 + (f" for {what}" if action else ""))
+                                 + (f" for {what}" if action else "")
+                                 + (f"; e.g. {example[0].splitlines()[0]}" if example else ""))
             elif p.table is not None:
                 out[p.name] = None      # filled row by row in _check_tables
             else:

@@ -14,13 +14,16 @@ class ParamError(WizError):
     at_value True if the value is at fault (else the parameter name itself)
     offset   0-based position inside the value, when known (e.g. expressions)
     index    which occurrence of a repeatable parameter is at fault
+    fix      text to replace the whole key=value with (an editor quick fix)
     """
 
     def __init__(self, module: str, param: str | None, msg: str, *,
-                 at_value: bool = False, offset: int | None = None, index: int = 0):
+                 at_value: bool = False, offset: int | None = None, index: int = 0,
+                 fix: str | None = None):
         super().__init__(f"{module}: {msg}")
         self.module, self.param, self.msg = module, param, msg
         self.at_value, self.offset, self.index = at_value, offset, index
+        self.fix = fix
 
 
 @dataclass(frozen=True)
@@ -37,14 +40,16 @@ class JobError(WizError):
     line, col  where the message points (e.g. inside an expression)
     span       the whole token at fault: the value for a bad value, the key for an
                unknown key, the module name for a module-level problem
+    fix        (span, text): a suggested replacement of that part of the file
     """
 
     def __init__(self, path: str, line: int, col: int, module: str | None, msg: str,
-                 span: Span | None = None):
+                 span: Span | None = None, fix: tuple[Span, str] | None = None):
         prefix = f"{path}:{line}:{col}: " + (f"{module}: " if module else "")
         super().__init__(prefix + msg)
         self.path, self.line, self.col, self.module, self.msg = path, line, col, module, msg
         self.span = span if span is not None else Span(line, col, col + 1)
+        self.fix = fix
 
 
 @dataclass
@@ -126,6 +131,11 @@ class Origin:
         return self.name_span or Span(self.line, self.col, self.col + 1)
 
     def error(self, module: str, msg: str, exc: BaseException | None = None) -> "JobError":
-        """A JobError about this module (or the part of it exc is about)."""
+        """A JobError about this module (or the part of it exc is about); a
+        ParamError's fix replaces its whole key=value."""
         line, col = self.locate(exc)
-        return JobError(self.path, line, col, module, msg, self.span(exc))
+        fix = None
+        rv = self._value(exc)
+        if rv is not None and exc.fix is not None and rv.key_line == rv.line:
+            fix = (Span(rv.key_line, rv.key_col, max(rv.end_col, rv.col)), exc.fix)
+        return JobError(self.path, line, col, module, msg, self.span(exc), fix)

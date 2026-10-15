@@ -38,6 +38,15 @@ CURVE = "curve"
 class Mute(Module):
     """Mute above, below, inside or outside a time curve, with a taper (after SU's sumute)."""
     name = "mute"
+    examples = (
+        "mute side=above time=wb_twt-100 taper=50 vectors=TRACE",
+        "mute side=outside from=wb_twt-50 to=wb_twt+400 taper=30 vectors=TRACE,MODEL "
+        "mask=MUTE_W",
+        "mute side=above key=offset taper=20 vectors=TRACE\n"
+        "        x=0     t=200\n"
+        "        x=3000  t=1800",
+        "mute side=inside from=abs(offset)/0.33-50 to=abs(offset)/0.33+50 vectors=TRACE",
+    )
     params = (
         Param("side", "str", default="above", choices=SIDES,
               help="mute above (earlier than) or below the time, inside the band "

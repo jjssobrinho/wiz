@@ -16,6 +16,15 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
   replacing an existing output.
 
 ### Language server
+- Help for writing jobs: every module declares `examples` and per-action
+  `action_help` (descriptor fields; README reference, `wiz modules NAME`). Hover
+  shows the action's help, the parameters as a plain list (readable in Neovim)
+  and the examples; module completion fills the snippet's tab stops with the
+  first example's values. A missing parameter quotes that example.
+- "Did you mean" with a quick fix (`textDocument/codeAction`):
+  `traces compute PRIM=TRACE-MODEL` -> `name=PRIM expr=TRACE-MODEL` (also
+  `attributes add`), and a bare word where an action's one required parameter
+  belongs, e.g. `traces delete MODEL` -> `names=MODEL`, `sort fldr` -> `keys=fldr`.
 - Semantic highlighting: `wiz lsp` answers `textDocument/semanticTokens/full` and
   `/range`. Token types `module`, `action`, `parameter`, `vector`, `attribute`,
   `function`, `macro`; modifiers `declaration`, `modification`, `defaultLibrary`,

@@ -53,10 +53,15 @@ def by_label(items):
 # ----------------------------------------------------------------------------
 def test_modules_at_line_start(ws):
     items = by_label(at(ws, "in file=a.wiz\n|"))
-    assert items["in"].insert == "in file=${1}" and items["in"].snippet
-    assert items["traces compute"].insert == "traces compute name=${1} expr=${2}"
-    assert items["attributes add"].insert == "attributes add name=${1}"
-    assert items["sort"].insert == "sort keys=${1}"
+    # required parameters as tab stops, holding the values of the first example
+    assert items["in"].insert == "in file=${1:shots.wiz}" and items["in"].snippet
+    assert items["traces compute"].insert == "traces compute name=${1:PRIM} expr=${2:TRACE-MODEL}"
+    assert items["attributes add"].insert == "attributes add name=${1:t_direct}"
+    assert items["sort"].insert == "sort keys=${1:fldr,offset}"
+    # nothing required: the parameters of the first example
+    assert items["mute"].insert == ("mute side=${1:above} time=${2:wb_twt-100} taper=${3:50} "
+                                    "vectors=${4:TRACE}")
+    assert "traces compute name=PRIM expr=TRACE-MODEL" in items["traces compute"].doc
     assert {"attributes delete", "attributes rename", "traces copy"} <= set(items)
     assert "attributes" not in items                  # one item per action instead
     assert items["sort"].detail.endswith("· builtin")
@@ -287,8 +292,17 @@ def hover_at(ws, text):
 
 def test_hover_module_and_param(ws):
     md = hover_at(ws, "in file=a.wiz\natt|ributes add name=x value=1")
-    assert md.startswith("**attributes add** — Add, delete or rename trace attributes.")
-    assert "| `name`* | str |" in md and "`names`" not in md        # that action's params
+    assert md.startswith("**attributes add** — Add an attribute: a constant")
+    assert "- `name=` **required** — new attribute name" in md
+    assert "- `type=f32` — column type" in md
+    assert "`names=`" not in md and "|" not in md                   # that action's params
+    assert md.endswith("```\nattributes add name=t_direct expr=abs(offset)/1.5 units=ms\n"
+                       "attributes add name=line value=1001 type=i32\n"
+                       "attributes add name=wb file=wb.txt key=cdp units=ms\n```")
+    md = hover_at(ws, "in file=a.wiz\ntra|ces compute name=x expr=1")
+    assert md.startswith("**traces compute** — Compute a new vector")
+    md = hover_at(ws, "in file=a.wiz\nqc|amp from=0 to=1 out=r")
+    assert "- `from=` **required** · ms — window start" in md
     md = hover_at(ws, "in file=a.wiz\nsort keys=fldr sc|ope=all")
     assert "`scope` — str" in md and "default `all`" in md and "one of `all`, `gather`" in md
     md = hover_at(ws, "in file=a.wiz\nqcamp fr|om=0 to=1 out=r")

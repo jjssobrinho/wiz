@@ -25,6 +25,10 @@ from .io import In
 class Sort(Module):
     """Sort traces by keys; the first key defines the gathers."""
     name = "sort"
+    examples = (
+        "sort keys=fldr,offset",
+        "sort keys=fldr,-offset scope=gather",
+    )
     trace_behavior = "barrier"
     params = (
         Param("keys", "keys", required=True,

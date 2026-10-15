@@ -178,6 +178,10 @@ Every module also accepts:
 
 Add, delete or rename trace attributes. (trace behavior `1:1`; actions `add`, `delete`, `rename`)
 
+* `attributes add`: Add an attribute: a constant, an expression over attributes, or values interpolated from a file.
+* `attributes delete`: Delete attributes.
+* `attributes rename`: Rename an attribute.
+
 | parameter | type | default | description |
 |-----------|------|---------|-------------|
 | `name` **required** | str |  | new attribute name [add] |
@@ -192,6 +196,14 @@ Add, delete or rename trace attributes. (trace behavior `1:1`; actions `add`, `d
 | `to` **required** | str |  | new name [rename] |
 | `overwrite` | bool | `false` | replace an existing attribute of the new name [add, rename] |
 
+```
+attributes add name=t_direct expr=abs(offset)/1.5 units=ms
+attributes add name=line value=1001 type=i32
+attributes add name=wb file=wb.txt key=cdp units=ms
+attributes delete names=wb_twt
+attributes rename from=offset to=dist
+```
+
 ### `in`
 
 Read traces from a wiz dataset or an SU file, optionally merging vectors of others. (source)
@@ -205,6 +217,12 @@ Read traces from a wiz dataset or an SU file, optionally merging vectors of othe
 | `merge` | str |  | vec(path, SOURCE_VECTOR, NEW_NAME): add a vector of another dataset (wiz or SU, same traces), matched trace by trace (repeatable) |
 | `match` | keys |  | keys whose values must agree between merged datasets, trace by trace (default: fldr,tracf) |
 
+```
+in file=shots.wiz
+in file=shots.su select=list(fldr, 1, 10, 55)
+in file=shots.wiz merge=vec(model.wiz, TRACE, MODEL) match=fldr,tracf
+```
+
 ### `list`
 
 Print attribute values per trace (or per gather); gathers pass through. (trace behavior `1:1`)
@@ -216,6 +234,11 @@ Print attribute values per trace (or per gather); gathers pass through. (trace b
 | `gathers` | bool | `false` | one line per gather: key, trace count, min and max of each other key |
 | `digits` | int | `5` | significant digits of floating-point values |
 | `file` | path |  | write to this file instead of stdout |
+
+```
+list keys=fldr,tracf,offset every=10
+list keys=fldr,offset gathers=true
+```
 
 ### `mute`
 
@@ -240,6 +263,15 @@ Mute above, below, inside or outside a time curve, with a taper (after SU's sumu
 | `apply` | bool | `true` | multiply the vectors by the weights (false: output the mask only) |
 | `set_headers` | bool | `true` | store the mute time in muts (side=above) or mute (side=below), f32 ms, as sumute |
 
+```
+mute side=above time=wb_twt-100 taper=50 vectors=TRACE
+mute side=outside from=wb_twt-50 to=wb_twt+400 taper=30 vectors=TRACE,MODEL mask=MUTE_W
+mute side=above key=offset taper=20 vectors=TRACE
+        x=0     t=200
+        x=3000  t=1800
+mute side=inside from=abs(offset)/0.33-50 to=abs(offset)/0.33+50 vectors=TRACE
+```
+
 ### `out`
 
 Write the stream to a wiz dataset or an SU file; gathers pass through. (trace behavior `1:1`)
@@ -253,6 +285,12 @@ Write the stream to a wiz dataset or an SU file; gathers pass through. (trace be
 | `vectors` | vectors |  | vectors to write (wiz output; default: all) |
 | `vector` | vector |  | the one vector an SU output exports (default: TRACE) |
 
+```
+out file=result.wiz
+out file=model.su vector=MODEL
+out file=qc.wiz vectors=TRACE drop_attributes=wb_twt
+```
+
 ### `qcamp`
 
 RMS amplitude between two times per trace, stored as a new attribute. (trace behavior `1:1`)
@@ -265,6 +303,11 @@ RMS amplitude between two times per trace, stored as a new attribute. (trace beh
 | `vector` | vector | `TRACE` | the vector to measure |
 | `summary` | path |  | CSV with one row per gather: key, ntr, mean/median RMS, NaN count |
 
+```
+qcamp from=wb_twt to=wb_twt+200 out=rms_wb
+qcamp from=100 to=400 out=rms_model vector=MODEL summary=rms.csv
+```
+
 ### `sort`
 
 Sort traces by keys; the first key defines the gathers. (trace behavior `barrier` (param-dependent))
@@ -275,9 +318,19 @@ Sort traces by keys; the first key defines the gathers. (trace behavior `barrier
 | `scope` | str | `all` | all: sort the whole stream; gather: reorder inside each gather only (one of `all`, `gather`) |
 | `tmpdir` | path |  | directory for the temporary dataset of a full sort (default: system temp) |
 
+```
+sort keys=fldr,offset
+sort keys=fldr,-offset scope=gather
+```
+
 ### `traces`
 
 Compute, copy, rename or delete vectors (sample arrays) in the stream. (trace behavior `1:1`; actions `compute`, `copy`, `rename`, `delete`)
+
+* `traces compute`: Compute a new vector from an expression over vectors and attributes.
+* `traces copy`: Copy a vector under a new name.
+* `traces rename`: Rename a vector.
+* `traces delete`: Delete vectors from the stream.
 
 | parameter | type | default | description |
 |-----------|------|---------|-------------|
@@ -287,6 +340,14 @@ Compute, copy, rename or delete vectors (sample arrays) in the stream. (trace be
 | `to` **required** | str |  | new vector name [copy, rename] |
 | `names` **required** | vectors |  | vectors to delete [delete] |
 | `overwrite` | bool | `false` | replace an existing vector of the new name [compute, copy, rename] |
+
+```
+traces compute name=PRIM expr=TRACE-MODEL
+traces compute name=GAINED expr=TRACE*(offset/1000)**2
+traces copy from=TRACE to=RAW
+traces rename from=MODEL to=MULT
+traces delete names=MODEL
+```
 <!-- modules:end -->
 
 ### Muting: `mute` and SU's `sumute`
@@ -386,16 +447,21 @@ there is a Lua plugin in [editors/nvim](editors/nvim/README.md) (the same, with
   parameter error, the first validation error, and warnings such as a selection
   that matches no traces or attributes an SU output cannot hold. Validation is
   static: no trace sample is read (only `meta.json`, SU layouts and, for
-  `select=`, the selected header columns).
-* Completion: modules (with their required parameters as snippet tab stops, one
-  item per action), parameters not yet used, choices, the vectors and attributes
+  `select=`, the selected header columns). A missing parameter quotes the
+  module's example (`e.g. traces compute name=PRIM expr=TRACE-MODEL`), and a
+  slip such as `traces compute PRIM=TRACE-MODEL` or `traces delete MODEL` says
+  what was meant and offers it as a quick fix (code action).
+* Completion: modules (with their required parameters as snippet tab stops
+  holding the example's values, one item per action), parameters not yet used, choices, the vectors and attributes
   of the stream at that line (including ones created and dropped above it),
   `list(...)`/`range(...)` selectors, expression functions, paths (datasets and SU
   files first), and `$` variables from the environment and `wiz.env`. It keeps
   working on lines with errors.
-* Hover: a module's help and parameters, a parameter's type, default, units and
-  help, and for an attribute or vector its type, units and where it came from
-  (an input file or the line that created it).
+* Hover: a module's (or action's) help, its parameters as a list and its
+  examples; a parameter's type, default, units and help; and for an attribute
+  or vector its type, units and where it came from (an input file or the line
+  that created it). Every module declares `examples` (job lines) and, per
+  action, `action_help`; both are in `wiz modules NAME` and the reference above.
 * Semantic highlighting (`textDocument/semanticTokens/full` and `/range`):
   names are colored from what validation knows, not from patterns. A name is a
   vector or an attribute exactly when completion would offer it there. Unknown

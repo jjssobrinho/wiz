@@ -243,6 +243,26 @@ semantic_tokens = function()
     "semantic token: ENV in drop= carries @lsp.mod.dropped.wizjob", table.concat(drop, ", "))
   local hl = vim.api.nvim_get_hl(0, { name = "@lsp.type.vector.wizjob", link = true })
   check(hl.link == "Type", "@lsp.type.vector.wizjob links to Type", vim.inspect(hl))
+
+  -- a slip the server can fix: the diagnostic says what was meant, the code action applies it
+  vim.api.nvim_buf_set_lines(buf, 3, 3, false, { "traces compute TWICE=TRACE*2" })
+  local hint = ""
+  vim.wait(TIMEOUT_MS, function()
+    for _, d in ipairs(vim.diagnostic.get(buf, { lnum = 3 })) do
+      hint = d.message
+    end
+    return hint:find("did you mean", 1, true) ~= nil
+  end, 50)
+  check(hint:find("did you mean name=TWICE expr=TRACE*2?", 1, true) ~= nil,
+    "the diagnostic says what was meant", hint)
+  vim.api.nvim_win_set_cursor(0, { 4, 16 })
+  vim.lsp.buf.code_action({ apply = true })
+  vim.wait(TIMEOUT_MS, function()
+    return vim.fn.getline(4) ~= "traces compute TWICE=TRACE*2"
+  end, 50)
+  check(vim.fn.getline(4) == "traces compute name=TWICE expr=TRACE*2",
+    "the code action applies the quick fix", vim.fn.getline(4))
+  vim.bo[buf].modified = false
   vim.fn.delete(dir, "rf")
 end
 

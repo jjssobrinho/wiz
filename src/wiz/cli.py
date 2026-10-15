@@ -151,8 +151,11 @@ def module_reference(classes) -> str:
             facts.append("actions " + ", ".join(f"`{a}`" for a in d["actions"]))
         if d["requires_gathers"]:
             facts.append("requires gathers")
-        out += [f"### `{d['name']}`", "", f"{d['help']} ({'; '.join(facts)})", "",
-                "| parameter | type | default | description |",
+        out += [f"### `{d['name']}`", "", f"{d['help']} ({'; '.join(facts)})", ""]
+        if d["actions"]:
+            out += [f"* `{d['name']} {a}`: {d['action_help'][a]}" for a in d["actions"]]
+            out.append("")
+        out += ["| parameter | type | default | description |",
                 "|-----------|------|---------|-------------|"]
         for prm in d["params"]:
             if prm["common"]:
@@ -174,6 +177,8 @@ def module_reference(classes) -> str:
                 desc += " [" + ", ".join(prm["actions"]) + "]"
             out.append(f"| {name} | {prm['type']} | {default} | {cell(desc)} |")
         out.append("")
+        if d["examples"]:
+            out += ["```", *d["examples"], "```", ""]
     return "\n".join(out).rstrip("\n") + "\n"
 
 

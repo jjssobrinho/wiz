@@ -13,6 +13,7 @@ import numpy as np
 from ..dataset import DTYPES, PROTECTED, Dataset, WizError, cast_column, is_attribute_name
 from ..runtime import Module, Param, StreamInfo, register_module
 from ..runtime.errors import ParamError
+from ..runtime.module import format_value
 
 ADD, DELETE, RENAME = ("add",), ("delete",), ("rename",)
 
@@ -55,6 +56,19 @@ def load_table(path: Path) -> tuple[np.ndarray, np.ndarray]:
 class Attributes(Module):
     """Add, delete or rename trace attributes."""
     name = "attributes"
+    action_help = {
+        "add": "Add an attribute: a constant, an expression over attributes, or values "
+               "interpolated from a file.",
+        "delete": "Delete attributes.",
+        "rename": "Rename an attribute.",
+    }
+    examples = (
+        "attributes add name=t_direct expr=abs(offset)/1.5 units=ms",
+        "attributes add name=line value=1001 type=i32",
+        "attributes add name=wb file=wb.txt key=cdp units=ms",
+        "attributes delete names=wb_twt",
+        "attributes rename from=offset to=dist",
+    )
     actions = ("add", "delete", "rename")
     params = (
         Param("name", "str", required=True, actions=ADD, help="new attribute name"),
@@ -77,6 +91,13 @@ class Attributes(Module):
     )
 
     # -- validation -----------------------------------------------------------
+
+    @classmethod
+    def suggest(cls, action, key, value):
+        """`attributes add t2=offset/1.5` -> name=t2 expr=offset/1.5."""
+        if action == "add" and is_attribute_name(key) and isinstance(value, str):
+            return f"name={key} expr={format_value(value)}"
+        return None
     def _fail(self, param, msg, at_value=True):
         raise ParamError(self.name, param, f"parameter {param!r}: {msg}" if param else msg,
                          at_value=at_value)

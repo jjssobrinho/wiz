@@ -5,7 +5,8 @@ A thin VS Code extension for wiz job files (`*.job`, language id `wizjob`):
 * syntax highlighting: comments, module names and actions, `key=`, quoted
   strings, numbers, `$VARS`, upper-case vector names, function calls
   (`list`, `range`, `vec`, `sqrt`, ...);
-* diagnostics, completion and hover from the wiz language server (`wiz lsp`):
+* diagnostics (with quick fixes, `Ctrl+.`), completion and hover from the wiz
+  language server (`wiz lsp`):
   all language logic lives in the Python server, the extension only starts it;
 * semantic highlighting from the server: vectors, attributes, where a name is
   created (`declaration`) or overwritten (`modification`), and dropped vectors
