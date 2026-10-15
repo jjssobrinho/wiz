@@ -17,7 +17,7 @@ from ..su import DATASET_FIELDS, SU_KEYS
 
 PACKAGES = ("su", "madagascar")
 MODES = ("stream", "gather")
-BEHAVIORS = ("1:1", "reducing")
+BEHAVIORS = ("1:1", "reducing", "transform")
 PARAM_TYPES = ("int", "float", "str", "bool", "ints", "floats", "strs")
 UNITS = ("s", "ms", "Hz", "m", "m/s", "none")
 KINDS = ("plain", "su_key")
@@ -27,7 +27,8 @@ WIZ_ID_FIELDS = ("unass0", "unass1")    # carry wiz_id through SU programs
 NOT_WRITABLE = frozenset(DATASET_FIELDS) | set(WIZ_ID_FIELDS)
 
 _TOP_KEYS = {"program", "package", "help", "mode", "trace_behavior", "params",
-             "headers_read", "headers_written", "axis2", "review", "fixed_args", "ensemble"}
+             "headers_read", "headers_written", "axis2", "review", "fixed_args", "ensemble",
+             "transform"}
 _REQUIRED_TOP = ("program", "package", "help", "mode", "trace_behavior")
 _PARAM_KEYS = {"name", "type", "default", "required", "choices", "units", "help", "kind",
                "table", "refused"}
@@ -93,6 +94,33 @@ class Ensemble:
 
 
 @dataclass(frozen=True)
+class TransformAxis:
+    """The model axis of a transform, when its bool parameters match `when`: the
+    attribute it becomes (values scale * (o + d * i), i < n, from parameters)."""
+    when: tuple[tuple[str, bool], ...]
+    attribute: str
+    units: str | None
+    scale: float
+    n: str
+    o: str
+    d: str
+
+
+@dataclass(frozen=True)
+class Transform:
+    """A program that changes a gather's trace axis (trace_behavior: transform):
+    the bool parameter selecting forward or inverse, the file of trace positions
+    it reads (param=, filled from an attribute), the parameter giving the
+    inverse's trace count, and the model axis."""
+    direction: str
+    forward: bool
+    positions_param: str
+    positions_attribute: str
+    count: str
+    axes: tuple[TransformAxis, ...]
+
+
+@dataclass(frozen=True)
 class Descriptor:
     program: str
     package: str
@@ -106,6 +134,7 @@ class Descriptor:
     review: bool = False        # a draft (wiz adapter draft-su/-rsf): never registered
     fixed_args: tuple[str, ...] = ()    # always on the command line, e.g. half=n
     ensemble: Ensemble = field(default_factory=Ensemble)
+    transform: Transform | None = None
     path: str | None = None
 
     def spec(self, name: str) -> ParamSpec | None:
@@ -201,12 +230,14 @@ def parse_descriptor(data, where: str = "descriptor") -> Descriptor:
     headers_written = fields("headers_written")
 
     ensemble = _ensemble(data.get("ensemble"), data, by_name, fail)
+    transform = _transform(data.get("transform"), data, by_name, fail)
     axis2 = Axis2()
     if data["package"] == "madagascar":
         if data["mode"] != "gather":
             fail("Madagascar programs run in gather mode only (mode: gather)")
-        if data["trace_behavior"] != "1:1":
-            fail("Madagascar programs must keep the shape of their input (trace_behavior: 1:1)")
+        if data["trace_behavior"] not in ("1:1", "transform"):
+            fail("Madagascar programs must keep the shape of their input (trace_behavior: "
+                 "1:1) or change only the trace axis (trace_behavior: transform)")
         if headers_read or headers_written:
             fail("headers_read/headers_written are for SU programs; RSF carries no headers")
         axis2 = _axis2(data.get("axis2", "trace"), fail)
@@ -218,7 +249,7 @@ def parse_descriptor(data, where: str = "descriptor") -> Descriptor:
                       params=params, headers_read=headers_read,
                       headers_written=headers_written, axis2=axis2,
                       review=data.get("review", False), fixed_args=tuple(fixed),
-                      ensemble=ensemble, path=where)
+                      ensemble=ensemble, transform=transform, path=where)
 
 
 def _param(p, i: int, fail) -> ParamSpec:
@@ -309,6 +340,68 @@ def _ensemble(v, data, by_name, fail) -> Ensemble:
             fail(f"ensemble: parameter {size!r} must have no default (it defaults to the "
                  f"number of traces of each gather)")
     return Ensemble(key, size)
+
+
+def _transform(v, data, by_name, fail) -> Transform | None:
+    if data["trace_behavior"] != "transform":
+        if v is not None:
+            fail("transform: is for trace_behavior: transform")
+        return None
+    if data["package"] != "madagascar" or data["mode"] != "gather":
+        fail("trace_behavior: transform is for Madagascar programs (gather mode)")
+    if "axis2" in data:
+        fail("a transform has no axis2: its axes come from transform:")
+    if not isinstance(v, dict) or set(v) != {"direction", "positions", "count", "axis"}:
+        fail("transform: needs direction, positions, count and axis")
+
+    def param(name, types, what):
+        p = by_name.get(name)
+        if p is None or p.type not in types or p.table is not None:
+            fail(f"transform: {what} {name!r} must name a {'/'.join(types)} parameter")
+        return p
+
+    d = v["direction"]
+    if not isinstance(d, dict) or set(d) != {"param", "forward"} or \
+            not isinstance(d["forward"], bool):
+        fail("transform: direction must be {param: NAME, forward: true|false}")
+    param(d["param"], ("bool",), "direction")
+    pos = v["positions"]
+    if not isinstance(pos, dict) or set(pos) != {"param", "attribute"} or \
+            not all(isinstance(x, str) and x.isidentifier() for x in pos.values()):
+        fail("transform: positions must be {param: NAME, attribute: NAME}")
+    if pos["param"] in by_name:
+        fail(f"transform: positions param {pos['param']!r} is filled by wiz (a file of "
+             f"positions); it must not be a declared parameter")
+    if not isinstance(v["count"], str) or not v["count"].isidentifier() or \
+            v["count"] in by_name:
+        fail(f"transform: count {v['count']!r} is filled by wiz (the inverse's trace "
+             f"count); it must be a name that is not a declared parameter")
+    axes = []
+    if not isinstance(v["axis"], list) or not v["axis"]:
+        fail("transform: axis must be a non-empty list")
+    for a in v["axis"]:
+        if not isinstance(a, dict) or not {"attribute", "n", "o", "d"} <= set(a) or \
+                set(a) - {"when", "attribute", "units", "scale", "n", "o", "d"}:
+            fail(f"transform: axis entry {a!r} needs attribute, n, o, d (and optionally "
+                 f"when, units, scale)")
+        if not isinstance(a["attribute"], str) or not a["attribute"].isidentifier() or \
+                a["attribute"] != a["attribute"].lower():
+            fail(f"transform: axis attribute {a['attribute']!r} must be an attribute name")
+        when = a.get("when") or {}
+        if not isinstance(when, dict) or not all(isinstance(b, bool) for b in when.values()):
+            fail(f"transform: axis when {when!r} must map bool parameters to true/false")
+        for k in when:
+            param(k, ("bool",), "axis when")
+        param(a["n"], ("int",), "axis n")
+        param(a["o"], ("float",), "axis o")
+        param(a["d"], ("float",), "axis d")
+        scale = a.get("scale", 1)
+        if isinstance(scale, bool) or not isinstance(scale, (int, float)) or scale == 0:
+            fail(f"transform: axis scale {scale!r} must be a non-zero number")
+        axes.append(TransformAxis(tuple(when.items()), a["attribute"], a.get("units"),
+                                  float(scale), a["n"], a["o"], a["d"]))
+    return Transform(d["param"], d["forward"], pos["param"], pos["attribute"], v["count"],
+                     tuple(axes))
 
 
 def _axis2(v, fail) -> Axis2:

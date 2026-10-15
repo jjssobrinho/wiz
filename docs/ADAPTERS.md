@@ -38,13 +38,14 @@ values were checked against `sudoc` and the SU source.
 
 ## Built-in Madagascar adapters
 
-All run in gather mode, 1:1.
+All run in gather mode: 1:1, except `sfradon`, a transform (see *Transforms*).
 
 | module | axis 2 | notes |
 |--------|--------|-------|
 | `sfbandpass` | trace | `flo`, `fhi` in Hz |
 | `sffxdecon` | trace | `taper`, `twlen` in ms; `n2w`, `lenf` in traces |
 | `sfagc` | trace | `rect1` in samples, `rect2` in traces (`rect2>1` smooths across traces) |
+| `sfradon` | transform | `adj=y` forward to `p` (s/km) or, with `parab=y`, `q` (ms at `x0`); `adj=n` back; `p0`, `dp` in the program's units (s, or s/m); offsets go in an offset file, so gathers need not be regular |
 | `sfmutter` | offset (tolerance 0.5 m) | `tp`, `t0` in ms; `v0` in m/s (no default: Madagascar's 1.45 is km/s); `slope0`, `slopep` in ms per m; always run with `half=n` |
 
 ## Drafting a descriptor
@@ -180,6 +181,51 @@ stdout (checked against Madagascar 4.3). The axes are:
   irregular trace positions.
 
 Headers are not sent; every attribute (and `wiz_id`) passes through unchanged.
+
+## Transforms (`trace_behavior: transform`)
+
+A transform maps each gather's n traces to m traces along another axis, with the
+same number of samples, and back: `sfradon adj=y` (forward, offsets to p or q) and
+`adj=n` (inverse). Every vector of the stream is transformed with the same
+parameters, so they stay aligned; there is no `vector=`/`out=`. The flow checks
+that a transform keeps `nt` and the gather key.
+
+```
+sfradon adj=y parab=y x0=3000 np=141 p0=-0.1 dp=0.005 keep=wb_twt   # forward to q
+mute side=above time=q-100 vectors=TRACE                            # work in q
+sfradon adj=n parab=y x0=3000                                        # back to offsets
+```
+
+* **Forward.** The output gather keeps the gather key and the `keep=` attributes
+  (asserted constant per gather; a varying one fails, naming the gather), and gets
+  the axis attribute (`q` in ms, or `p` in s/km for `parab=n`), `tracf = 1..m` and
+  fresh `wiz_id`s unique within the flow. Every other attribute is dropped and
+  listed once in the log. The stream is sorted by the gather key, then the axis,
+  so validation, the editor and `--dry-run` show the transformed stream.
+* **Inverse.** The original traces come back exactly, every attribute and
+  `wiz_id`, in their original order. Their geometry is taken from the forward in
+  the same flow (stashed on each gather, carried by the flow through modules that
+  rebuild gathers), or, for a transformed stream read from disk, from
+  `geometry=<dataset in the original domain>`, by gather key. A gather missing from
+  the geometry, or with another trace count than the forward saw, fails the run.
+* **Descriptor.**
+
+  ```yaml
+  trace_behavior: transform
+  transform:
+    direction: {param: adj, forward: true}       # bool parameter: true = forward
+    positions: {param: offset, attribute: offset}  # file of positions passed as offset=
+    count: nx                                    # filled by wiz for the inverse
+    axis:                                        # the first entry whose when: matches
+      - {when: {parab: true}, attribute: q, units: ms, scale: 1000, n: np, o: p0, d: dp}
+      - {when: {parab: false}, attribute: p, units: s/km, scale: 1000, n: np, o: p0, d: dp}
+  ```
+
+  The axis values are `scale * (o + d * i)` for `i < n`, from the parameters,
+  checked against the program's output header; the inverse reads them back (they
+  must be regular). `positions.param` and `count` are filled by wiz and must not be
+  declared parameters. Transforms are Madagascar programs in gather mode, and take
+  `workers=` like every gather-mode adapter.
 
 ## Instrumentation
 

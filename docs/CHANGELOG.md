@@ -23,6 +23,14 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
   replacing an existing output.
 
 ### External programs
+- `transform` trace behavior: one gather in, one out with the same key and `nt`,
+  any number of traces (checked by the flow). `sfradon` is a curated transform
+  descriptor: `adj=y` to p (s/km) or q (ms, `parab=y`) keeping the gather key and
+  `keep=` attributes, with fresh `wiz_id`s (`Flow.new_ids`, unique within the job);
+  `adj=n` restores the original traces exactly, from the forward's stash
+  (`Gather.attachments`, carried by the flow) or `geometry=`. `StreamInfo.domains`
+  makes validation, the editor and `--dry-run` show the p/q stream and its
+  inverse. Descriptors gain a `transform:` section. Booleans accept `y`/`n`.
 - `workers=N` for `radon_demult` and every gather-mode adapter (SU gather mode,
   Madagascar): N gathers through their programs at once, results and log in
   input order and identical to one worker; programs killed if the flow fails.

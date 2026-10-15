@@ -298,6 +298,13 @@ class In(Module):
     def generate(self):
         return self._generate()
 
+    def max_wiz_id(self) -> int | None:
+        """The largest wiz_id of the input: its wiz_id column, or ntr - 1 for SU."""
+        if self.src.ntr == 0:
+            return -1
+        ids = self.src.columns(["wiz_id"])["wiz_id"]
+        return int(np.max(ids))
+
     def _read(self, index):
         """Primary vectors and headers plus merged vectors, for an ascending index."""
         vecs, hdr = self.src.read(index, self.vec_names)

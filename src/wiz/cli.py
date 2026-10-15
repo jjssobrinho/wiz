@@ -95,7 +95,7 @@ def _dry_run(path: str, flow) -> None:
     fused_parts = {id(p) for step in flow.steps for p in getattr(step, "parts", ())}
     for m, info, fused in rows:
         line = f"  (line {m.origin.line})" if m.origin else ""
-        behavior = "fused" if id(m) in fused_parts and not m.is_source else m.behavior()
+        behavior = "fused" if id(m) in fused_parts and not m.is_source else m.behavior_label()
         first, *rows = m.job_line().split("\n")
         print(f"\n[{m.step + 1}] {first}  — {behavior}{line}")
         for row in rows:                      # table rows, one per line

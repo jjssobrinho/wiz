@@ -4,7 +4,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 from dataclasses import dataclass, field
-from typing import Iterable
+from typing import Any, Iterable
 
 import numpy as np
 
@@ -20,10 +20,15 @@ class Gather:
     headers  attribute name -> array of length ntr
     vectors  vector name -> float32 samples, shape (ntr, nt); at least one.
              A bare array is accepted as shorthand for {"TRACE": array}.
+    attachments  name -> anything a module wants a later module to have for this
+             gather (e.g. "domains": the original traces' attributes stashed by a
+             forward transform for its inverse). Never headers, never written by
+             `out`; the flow carries them to a module's output gathers of the same key.
     """
     key: tuple | None
     headers: dict[str, np.ndarray]
     vectors: dict[str, np.ndarray]
+    attachments: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self):
         if isinstance(self.vectors, np.ndarray):
@@ -67,7 +72,7 @@ class Gather:
         if not isinstance(index, slice):
             index = np.asarray(index)
         return Gather(self.key, {k: v[index] for k, v in self.headers.items()},
-                      {k: v[index] for k, v in self.vectors.items()})
+                      {k: v[index] for k, v in self.vectors.items()}, dict(self.attachments))
 
 
 @dataclass
@@ -85,6 +90,10 @@ class StreamInfo:
                 {"file": path} for an input, else {"module": label, "path": job,
                 "line": n} ("step": n instead of path/line outside job files).
                 Attribute and vector names never collide (lower vs upper case).
+    domains     stack of the forward transforms still open (innermost last): each
+                {"id", "program", "axis", "key", "attributes", "sort_keys",
+                "grouped", "origins"} describes the stream before it, which the
+                matching inverse restores
     """
     nt: int
     dt: float
@@ -95,6 +104,7 @@ class StreamInfo:
     vectors: dict[str, dict] = field(default_factory=lambda: {DEFAULT_VECTOR: {"type": "f32"}})
     removed: dict[str, str] = field(default_factory=dict)
     origins: dict[str, dict] = field(default_factory=dict)
+    domains: list[dict] = field(default_factory=list)
 
     def has(self, name: str) -> bool:
         return name in self.attributes
@@ -120,6 +130,7 @@ class StreamInfo:
         changes.setdefault("vectors", copy.deepcopy(self.vectors))
         changes.setdefault("removed", dict(self.removed))
         changes.setdefault("origins", copy.deepcopy(self.origins))
+        changes.setdefault("domains", copy.deepcopy(self.domains))
 
         if self.sort_keys is not None:
             changes.setdefault("sort_keys", list(self.sort_keys))

@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 import sys
 import time
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Iterator
@@ -62,6 +63,7 @@ class Flow:
         self.warnings: list[JobWarning] = []    # from the last validate() (Module.warn)
         self.log_path: str | None = None        # absolute path of the run log, during run()
         self.header_checks = False
+        self._next_id: int | None = None        # new_ids(): the next fresh wiz_id
 
     def add(self, module: Module) -> "Flow":
         self.modules.append(module)
@@ -159,6 +161,23 @@ class Flow:
         return len(self.modules)
 
 
+    # -- fresh trace identities -------------------------------------------------
+    def new_ids(self, n: int):
+        """n wiz_id values unique within this run (for traces a transform makes):
+        above every id the source can produce and every id handed out before."""
+        import numpy as np
+
+        if self._next_id is None:
+            src = self.steps[0] if self.steps else None
+            top = None
+            for m in [src, *getattr(src, "parts", ())]:
+                if m is not None and top is None:
+                    top = m.max_wiz_id()
+            self._next_id = (top if top is not None else -1) + 1
+        ids = np.arange(self._next_id, self._next_id + n, dtype=np.int64)
+        self._next_id += n
+        return ids
+
     # -- execution ------------------------------------------------------------
     def run(self, log_path=None, progress_interval: float = 2.0,
             log_header: str | None = None) -> list[ModuleStats]:
@@ -169,8 +188,9 @@ class Flow:
         preceded by log_header (e.g. the job file text).
         """
         infos = self.validate()
+        self._next_id = None
         self.log_path = str(Path(log_path).resolve()) if log_path is not None else None
-        stats = [ModuleStats(m.name, (m.step or 0) + 1, m.behavior(),
+        stats = [ModuleStats(m.name, (m.step or 0) + 1, m.behavior_label(),
                              vectors_in=len(infos[i - 1].vectors) if i else 0,
                              vectors_out=len(infos[i].vectors))
                  for i, m in enumerate(self.steps)]
@@ -220,6 +240,11 @@ class Flow:
         steps = self.steps
         n = len(steps)
         drops = [getattr(m, "drops", None) or m.values.get("drop") or [] for m in steps]
+        # attachments of gathers a step received, by key, until it outputs that key
+        carry: list[dict] = [{} for _ in steps]
+        # transform steps: keys received and not yet output (outputs keep input order)
+        pending: list[deque] = [deque() for _ in steps]
+        transform = [m.behavior() == "transform" for m in steps]
 
         def pull(i: int, it: Iterator[Gather], g_in: Gather | None) -> None:
             """Drain module i's output iterator, pushing each gather downstream."""
@@ -242,7 +267,13 @@ class Flow:
                 if drops[i] and isinstance(g, Gather):
                     for v in drops[i]:
                         g.vectors.pop(v, None)
-                self._check_output(i, g, infos[i])
+                self._check_output(i, g, infos[i],
+                                   pending[i].popleft() if transform[i] and pending[i]
+                                   else _NO_KEY)
+                if carry[i] and g.key is not None:
+                    att = carry[i].pop(g.key, None)
+                    if att is not None and not g.attachments:
+                        g.attachments = att
                 st.gathers_out += 1
                 st.traces_out += g.ntr
                 if i + 1 < n:
@@ -255,6 +286,10 @@ class Flow:
         def push(i: int, g: Gather) -> None:
             stats[i].gathers_in += 1
             stats[i].traces_in += g.ntr
+            if g.attachments and g.key is not None:
+                carry[i][g.key] = g.attachments
+            if transform[i]:
+                pending[i].append(g.key)
             pull(i, self._call(i, steps[i].process, g), g)
 
         pull(0, self._call(0, steps[0].generate), None)
@@ -271,7 +306,7 @@ class Flow:
         except Exception as e:
             raise self._error(self.steps[i], f"failed: {type(e).__name__}: {e}", e) from e
 
-    def _check_output(self, i: int, g, info: StreamInfo) -> None:
+    def _check_output(self, i: int, g, info: StreamInfo, key_in=None) -> None:
         m = self.steps[i]
         if not isinstance(g, Gather):
             raise self._error(m, f"produced {type(g).__name__}, expected Gather")
@@ -279,6 +314,17 @@ class Flow:
             g.validate()
         except WizError as e:
             raise self._error(m, f"produced an invalid gather: {e}") from None
+        if m.behavior() == "transform":
+            if g.nt != info.nt:
+                raise self._error(m, f"transform changed nt from {info.nt} to {g.nt} in "
+                                     f"gather {g.key}; a transform keeps the trace length")
+            if key_in is _NO_KEY:
+                raise self._error(m, f"transform produced gather {g.key} with no input "
+                                     f"gather left to match it; a transform outputs one "
+                                     f"gather per input gather")
+            if g.key != key_in:
+                raise self._error(m, f"transform turned gather {key_in} into gather "
+                                     f"{g.key}; a transform keeps the gather key")
         if set(g.vectors) != set(info.vectors):
             raise self._error(m, f"produced gather {g.key} with vectors {sorted(g.vectors)}, "
                                  f"but validate() declared {sorted(info.vectors)}")
@@ -316,6 +362,9 @@ class Flow:
         status = "done" if ok else "FAILED"
         lines.append(f"flow {status} in {elapsed:.3f} s")
         log.info("\n".join(lines), extra={"plain": True})   # no timestamp: keeps columns
+
+
+_NO_KEY = object()      # _check_output: a transform output with no input left
 
 
 def _vectors(s: ModuleStats) -> str:

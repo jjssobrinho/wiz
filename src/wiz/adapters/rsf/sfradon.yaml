@@ -1,0 +1,37 @@
+# Checked against rsf.doc (sfradon) and system/seismic/Mradon.c.
+# A transform: adj=y maps a gather's offsets to np Radon traces (n2=np, o2=p0,
+# d2=dp in the output header), adj=n maps them back to nx offsets. Offsets go in
+# an offset= file (filled by wiz from the offset attribute; o2/d2 are then
+# ignored), so gathers need not be regular; nx= is filled by wiz for the inverse.
+# parab=y normalizes offsets to x**2/x0**2: p is the moveout in seconds at x0
+# (attribute q, in ms). parab=n with x0=1 leaves offsets in m: p in s/m
+# (attribute p, in s/km). p0 and dp are in those program units (s, or s/m).
+# inv defaults to adj (damped least squares, eps), spk to inv (sharpening:
+# ns, niter, tol, perc, fact). Left out: verb, complex input.
+program: sfradon
+package: madagascar
+help: "Radon transform of each gather: adj=y (forward) to p (or parabolic q with parab=y) traces, adj=n (inverse) back to the original offsets."
+mode: gather
+trace_behavior: transform
+transform:
+  direction: {param: adj, forward: true}
+  positions: {param: offset, attribute: offset}
+  count: nx
+  axis:
+    - {when: {parab: true}, attribute: q, units: ms, scale: 1000, n: np, o: p0, d: dp}
+    - {when: {parab: false}, attribute: p, units: s/km, scale: 1000, n: np, o: p0, d: dp}
+params:
+  - {name: adj, type: bool, default: true, help: "true: forward (offsets to Radon traces); false: inverse (back to the original offsets)"}
+  - {name: parab, type: bool, default: false, help: "true: parabolic transform (q, moveout at x0); false: linear (p, slowness)"}
+  - {name: x0, type: float, units: m, default: 1.0, help: "reference offset of the parabolic moveout (offsets are normalized to x**2/x0**2)"}
+  - {name: np, type: int, help: "number of Radon traces (forward)"}
+  - {name: p0, type: float, help: "first p (forward): seconds of moveout at x0 if parab=y, s/m if parab=n"}
+  - {name: dp, type: float, help: "p sampling (forward), in the units of p0"}
+  - {name: inv, type: bool, help: "forward: least-squares inverse instead of the adjoint (default: yes)"}
+  - {name: spk, type: bool, help: "forward: sparse (high-resolution) inversion (default: as inv)"}
+  - {name: eps, type: float, default: 1.0, help: damping of the least-squares inverse}
+  - {name: ns, type: int, default: 1, help: number of sharpening cycles}
+  - {name: niter, type: int, default: 100, help: conjugate-gradient iterations of the sparse inversion}
+  - {name: tol, type: float, default: 1.0e-6, help: inversion tolerance}
+  - {name: perc, type: float, default: 50.0, help: percentage for sharpening}
+  - {name: fact, type: float, default: 0.5, help: factor for sharpening}

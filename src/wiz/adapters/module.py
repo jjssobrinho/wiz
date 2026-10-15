@@ -28,6 +28,7 @@ from . import rsf
 from .descriptor import NOT_WRITABLE, WIZ_ID_FIELDS, Descriptor, command_value
 from ..runtime.parallel import OrderedWorkers
 from .pipe import Counters, Pipe, Running, run
+from .transform import TransformMixin
 from .sutrace import SuParser, decode_ids, encode_gather, id_mismatch
 
 ADAPTER_PARAMS = (
@@ -35,12 +36,19 @@ ADAPTER_PARAMS = (
     Param("out", "str", allow_none=True,
           help="vector receiving the program's output (default: replace vector)"),
 )
+TRANSFORM_PARAMS = (     # transforms run every vector, so no vector=/out=
+    Param("keep", "keys", help="forward: attributes constant within each gather to keep "
+                               "(besides the gather key); the others are dropped"),
+    Param("geometry", "path", help="inverse: a dataset in the original domain, for a "
+                                   "transformed stream read from disk (otherwise the "
+                                   "forward's stash in this flow is used)"),
+)
 WORKERS = Param("workers", "int", default=1,
                 help="gathers processed at once (program runs in parallel); the results "
                      "and the log are the same as with 1")
 
 
-class AdapterModule(Module):
+class AdapterModule(TransformMixin, Module):
     """Base class of the modules made from adapter descriptors."""
     descriptor: ClassVar[Descriptor]
     executable: ClassVar[str]
@@ -129,8 +137,16 @@ class AdapterModule(Module):
         return out
 
     # -- validation -----------------------------------------------------------
+    def behavior_label(self) -> str:
+        if self.descriptor.transform is not None:
+            return TransformMixin.behavior_label(self)
+        return self.behavior()
+
     def validate(self, info: StreamInfo) -> StreamInfo:
         d, v = self.descriptor, self.values
+        if d.transform is not None:
+            self.info_out = out = self._validate_transform(info)
+            return out
         vec = v["vector"]
         self.out_name = out_name = v["out"] or vec
         if out_name != vec:
@@ -261,9 +277,12 @@ class AdapterModule(Module):
             return
         # gather mode (SU, every Madagascar program): prepare here, run the program
         # (maybe on a worker thread), finish here in input order
-        rsf_ = self.descriptor.package == "madagascar"
-        job = self._prepare_rsf(g) if rsf_ else self._prepare_su(g)
-        execute = self._execute_rsf if rsf_ else self._execute_su
+        if self.descriptor.transform is not None:
+            job, execute = self._prepare_transform(g), self._execute_transform
+        elif self.descriptor.package == "madagascar":
+            job, execute = self._prepare_rsf(g), self._execute_rsf
+        else:
+            job, execute = self._prepare_su(g), self._execute_su
         workers = self.values.get("workers") or 1
         if workers == 1:
             results = [(g, execute(*job))]
@@ -278,6 +297,8 @@ class AdapterModule(Module):
 
     def _complete(self, g: Gather, result) -> Gather | None:
         """Main thread, in input order: the output gather (None: no traces back)."""
+        if self.descriptor.transform is not None:
+            return self._complete_transform(g, result)
         if self.descriptor.package == "madagascar":
             return self._complete_rsf(g, result)
         return self._complete_su(g, result)
@@ -294,6 +315,7 @@ class AdapterModule(Module):
             finally:
                 self.pool.close()
                 self.pool = None
+        self._cleanup_transform()
         self._report()
 
     def abort(self) -> None:
@@ -304,6 +326,7 @@ class AdapterModule(Module):
         if self.pool is not None:
             self.pool.close(cancel=True)
             self.pool = None
+        self._cleanup_transform()
 
     def _report(self) -> None:
         if self.lossy:
@@ -546,7 +569,8 @@ def make_module_class(d: Descriptor, executable: str) -> type[AdapterModule]:
     attrs = {
         "name": d.program,
         "help": d.help,
-        "params": (tuple(p.to_param() for p in d.params) + ADAPTER_PARAMS
+        "params": (tuple(p.to_param() for p in d.params)
+                   + (TRANSFORM_PARAMS if d.transform is not None else ADAPTER_PARAMS)
                    + ((WORKERS,) if d.mode == "gather" else ())),
         "trace_behavior": d.trace_behavior,
         "requires_gathers": d.mode == "gather",

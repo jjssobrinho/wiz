@@ -59,12 +59,14 @@ PARAM_TYPES = ("int", "float", "str", "bool", "ints", "floats", "strs", "keys", 
                "selector", "path", "vector", "vectors")
 _LIST_TYPES = {"ints": ("int", "integers"), "floats": ("float", "numbers"),
                "strs": ("str", "strings")}
-TRACE_BEHAVIORS = ("1:1", "reducing", "generating", "barrier")
+TRACE_BEHAVIORS = ("1:1", "reducing", "generating", "barrier", "transform")
+# transform: one gather in, one gather out with the same key and nt, any number of
+# traces (e.g. offsets -> Radon p traces and back)
 RUNTIME_BEHAVIORS = TRACE_BEHAVIORS + ("fused",)   # "fused": a planner-made step
 RESERVED_PARAMS = frozenset({"base_dir", "drop"})
-_TRUE = {"true", "yes", "on", "1"}
+_TRUE = {"true", "yes", "y", "on", "1"}       # y/n: Madagascar spelling
 NONE_WORD = "none"          # job-file spelling of "no value" for allow_none parameters
-_FALSE = {"false", "no", "off", "0"}
+_FALSE = {"false", "no", "n", "off", "0"}
 
 
 class VectorRef(str):
@@ -429,9 +431,19 @@ class Module:
         """
         return self.trace_behavior
 
+    def behavior_label(self) -> str:
+        """behavior() as shown to people, e.g. "transform (forward)"."""
+        return self.behavior()
+
     @classmethod
     def behavior_is_param_dependent(cls) -> bool:
         return cls.behavior is not Module.behavior
+
+    def max_wiz_id(self) -> int | None:
+        """Sources: the largest wiz_id this source can produce (None: unknown), so
+        the flow can hand out fresh ids above it (Flow.new_ids). Called when a run
+        starts, never during static validation."""
+        return None
 
     @classmethod
     def all_params(cls) -> tuple[Param, ...]:

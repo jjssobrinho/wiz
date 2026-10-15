@@ -38,7 +38,7 @@
           "propertyNames": {"$ref": "#/$defs/identifier"},
           "additionalProperties": {"type": "array", "items": {"$ref": "#/$defs/param"}}
         },
-        "trace_behavior": {"enum": ["1:1", "reducing", "generating", "barrier"]},
+        "trace_behavior": {"enum": ["1:1", "reducing", "generating", "barrier", "transform"]},
         "behavior_param_dependent": {"type": "boolean"},
         "requires_gathers": {"type": "boolean"},
         "is_source": {"type": "boolean"},

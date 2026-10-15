@@ -30,7 +30,8 @@ from wiz.su import trace_dtype, wiz2su
 
 RSF_DIR = BUILTIN_DIRS[1]
 SCHEMA = Path(__file__).resolve().parents[1] / "docs" / "adapter.schema.json"
-CURATED = ["sfagc", "sfbandpass", "sffxdecon", "sfmutter"]
+CURATED = ["sfagc", "sfbandpass", "sffxdecon", "sfmutter", "sfradon"]
+ONE_TO_ONE = [p for p in CURATED if p != "sfradon"]     # sfradon: test_transform.py
 NG, PER, NT, DT = 3, 6, 128, 4.0
 OFFSETS = 100.0 + 200.0 * np.arange(PER)
 
@@ -46,7 +47,8 @@ def test_curated_descriptors_load_and_match_schema():
         jsonschema.validate(yaml.safe_load(path.read_text()), schema)
         d = load_descriptor(path)
         assert d.program == path.stem and d.package == "madagascar" and not d.review
-        assert d.mode == "gather" and d.trace_behavior == "1:1"
+        assert d.mode == "gather"
+        assert d.trace_behavior == ("transform" if d.transform else "1:1"), path.name
         assert d.help and all(p.help for p in d.params), path.name
     assert load_descriptor(RSF_DIR / "sfmutter.yaml").axis2.attribute == "offset"
     assert load_descriptor(RSF_DIR / "sfbandpass.yaml").axis2.attribute is None
@@ -225,7 +227,7 @@ CASES = {   # program: (wiz parameters, the same on the command line)
 
 
 @rsf_only
-@pytest.mark.parametrize("program", CURATED)
+@pytest.mark.parametrize("program", ONE_TO_ONE)
 def test_equals_direct_run(mada, tmp_path, program):
     ds = make_data(tmp_path / "in.wiz")
     values, args = CASES[program]

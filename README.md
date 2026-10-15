@@ -217,7 +217,7 @@ WIZ_TEST_SU=/data/marm.su TMP=/tmp/qc wiz run examples/marmousi_qc.job
 * The planner rewrites the flow before validation: a full `sort` directly after `in`
   is fused into it (`in` reads traces in sorted order, merged vectors included;
   nothing is buffered). `--dry-run` and the run summary show each step's behavior
-  (`1:1`, `barrier`, `fused`, ...). Any
+  (`1:1`, `barrier`, `fused`, `transform (forward)`, ...). Any
   other full sort spills to a temporary dataset (`tmpdir=`), removed afterwards.
 * `out` replaces an existing output unless `overwrite=false`, writes
   atomically, keeps `wiz_id` and the stream's sort order, and records the job file
@@ -643,7 +643,7 @@ reason.
 wiz ships descriptors for these programs:
 * SU: `sugain`, `sufilter`, `sumute`, `sunmo`, `sufxdecon`, `sudipfilt`, `suradon`,
   `sushw`, `sustack`
-* Madagascar: `sfbandpass`, `sffxdecon`, `sfmutter`, `sfagc`
+* Madagascar: `sfbandpass`, `sffxdecon`, `sfmutter`, `sfagc`, `sfradon` (a transform)
 
 `radon_demult` is a native module built on the same pipes: per gather it runs
 Madagascar's `sfradon` forward, masks the model at `cut=` (cosine taper centered
@@ -686,6 +686,11 @@ shows each parameter's units.
 * A reducing program such as `sustack` runs every vector, so they all stay
   aligned, and `out=` cannot be used. Its attributes come from the program's SU
   output headers; attributes that are not SU fields are dropped, with a warning.
+* A transform such as `sfradon` (`adj=y` forward to p or q, `adj=n` back) also
+  runs every vector. Forward, gathers become p/q traces keeping the gather key and
+  `keep=` attributes, with fresh `wiz_id`s; the inverse restores the original
+  traces exactly (from the forward in the same flow, or `geometry=` a dataset in
+  the original domain). docs/ADAPTERS.md, *Transforms*.
 
 [examples/demultiple.job](examples/demultiple.job) combines srme, Madagascar and
 SU in one flow.
@@ -784,7 +789,7 @@ Parameter types (`Param(name, type, ...)`):
 
 | type | job-file value | converts to |
 |------|----------------|-------------|
-| `int`, `float`, `str`, `bool` | `3`, `0.5`, `text`, `true`/`false` | the value |
+| `int`, `float`, `str`, `bool` | `3`, `0.5`, `text`, `true`/`false` (also `yes`/`no`, `y`/`n`, `on`/`off`, `1`/`0`) | the value |
 | `ints`, `floats`, `strs` | `1,2,3`, `gain_clip=0.5,2`, `a,b` | a list |
 | `keys` | `fldr,-offset` (attribute names; `-` = descending) | list of str |
 | `expr` | `"1000*offset/1500"` | `wiz.expr.Expr` |

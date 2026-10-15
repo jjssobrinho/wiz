@@ -75,6 +75,9 @@ Conventions:
   their 0-based position in the SU file, whether converted with `su2wiz` or read
   directly by a job. Jobs carry `wiz_id` through every module and `out` writes it
   unchanged, so subsets and re-sorted copies keep the identity of their source traces.
+  Traces made by a transform (e.g. Radon p traces) are new: they get fresh ids,
+  unique within the job (above every id of its input); the inverse transform gives
+  the original traces back with their original ids.
 * **`created_by`** (optional) names the tool that computed an attribute, e.g.
   `"attributes add"` or `"qcamp"`.
 
