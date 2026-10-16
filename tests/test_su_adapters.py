@@ -27,7 +27,7 @@ from wiz.su import decode_headers, trace_dtype, wiz2su
 SU_DIR = BUILTIN_DIRS[0]
 SCHEMA = Path(__file__).resolve().parents[1] / "docs" / "adapter.schema.json"
 CURATED = ["sudipfilt", "sufilter", "sufxdecon", "sugain", "sumute", "sunmo", "suradon",
-           "sushw", "sustack"]
+           "sushw", "sustack", "sustolt"]
 NTR, PER, NT = 12, 4, 64
 
 
@@ -223,6 +223,9 @@ CASES = {   # program: (wiz parameters, the same on SU's command line, headers t
     "sushw": ({"key": ["fldr", "ep"], "a": [7, 3], "b": [0, 1]},
               ["key=fldr,ep", "a=7,3", "b=0,1"], ["fldr", "ep"]),
     "sustack": ({}, [], ["cdp", "nhs", "tracl", "offset"]),
+    "sustolt": ({"cdpmin": 100, "cdpmax": 102, "dxcdp": 25.0, "tmig": [0, 100],
+                 "vmig": [1500, 2500]},
+                ["cdpmin=100", "cdpmax=102", "dxcdp=25", "tmig=0,0.1", "vmig=1500,2500"], []),
 }
 
 

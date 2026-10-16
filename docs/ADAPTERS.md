@@ -31,6 +31,7 @@ invalid is skipped with a warning and listed there too.
 | `suradon` | gather, 1:1 | `choose=1/2/3` only (0 and 4 change the traces: refused, see `radon_demult`); `pmin`, `pmax`, `dp`, `pmula`, `pmulb`, `lagc` in ms; `cdpkey`/`nxmax` follow the gathers (*Ensembles*); its `ninterp` defaults to 1 in the source, not 0 |
 | `sushw` | stream, 1:1 | `key` may list several headers; writes them |
 | `sustack` | stream, reducing | writes `nhs`, `tracl`, `offset` (0 unless key=offset) |
+| `sustolt` | stream, 1:1 | `tmig` in ms, `dxcdp` in m; stacked data or NMO-corrected common-offset gathers; drops traces outside `cdpmin`..`cdpmax` (the run then fails: select the range first) |
 
 Each descriptor's header comment lists the parameters left out (temporary
 directories, files of binary values, `dt`, sustack's `repeat`) and why. The

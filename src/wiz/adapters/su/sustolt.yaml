@@ -1,0 +1,28 @@
+# Checked against `sudoc sustolt` and su/main/migration_inversion/sustolt.c.
+# Left out: tmpdir (temporary files, wiz manages none of them).
+# sustolt reads the whole stream (one Fourier transform over cdp per offset), so
+# it runs in stream mode. It returns every trace whose cdp lies in
+# [cdpmin, cdpmax], in input order, with its header unchanged; traces outside
+# that range are dropped, so they must be selected out first (the wiz_id check
+# fails otherwise). cdp must be the bin number. tmig/vmig: the program appends
+# the end of the data with the last velocity; their counts must agree.
+program: sustolt
+package: su
+help: "Stolt migration of stacked data or NMO-corrected common-offset gathers (offset changing marks a new gather); every trace's cdp must lie in [cdpmin, cdpmax]."
+mode: stream
+trace_behavior: "1:1"
+params:
+  - {name: cdpmin, type: int, required: true, help: "smallest cdp bin number in the data"}
+  - {name: cdpmax, type: int, required: true, help: "largest cdp bin number in the data"}
+  - {name: dxcdp, type: float, units: m, required: true, help: "distance between adjacent cdp bins"}
+  - {name: noffmix, type: int, default: 1, help: "number of offsets to mix (unstacked data only; typically shot spacing / cdp spacing)"}
+  - {name: tmig, type: floats, units: s, help: "times of the rms velocities vmig, increasing (default: 0)"}
+  - {name: vmig, type: floats, units: m/s, help: "rms velocities at the times tmig (default: 1500)"}
+  - {name: smig, type: float, default: 1.0, help: "stretch factor, Stolt's W (0.6 typical if vrms increases)"}
+  - {name: vscale, type: float, default: 1.0, help: "scale factor applied to the velocities"}
+  - {name: fmax, type: float, units: Hz, help: "maximum frequency in the input data (default: Nyquist)"}
+  - {name: lstaper, type: int, default: 0, help: "length of the side tapers, in traces"}
+  - {name: lbtaper, type: int, default: 0, help: "length of the bottom taper, in samples"}
+  - {name: verbose, type: bool, default: false, help: "diagnostic print to stderr"}
+headers_read: [delrt, offset, cdp]
+headers_written: []

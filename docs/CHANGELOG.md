@@ -46,6 +46,10 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
   replacing an existing output.
 
 ### External programs
+- `sustolt` adapter (SU Stolt migration, stream mode, 1:1): `tmig` in ms, `vmig`
+  in m/s, `dxcdp` in m; checked against a direct sustolt run. Traces whose cdp is
+  outside `cdpmin`..`cdpmax` are dropped by the program, which the 1:1 check
+  reports, so select that range first.
 - Transforms take `tpad=` (ms, forward, default 0): zero time on top of each
   trace before the program, kept in the transformed stream (it starts `tpad`
   earlier, `t0` negative), so model energy at negative tau is not cut off. With
