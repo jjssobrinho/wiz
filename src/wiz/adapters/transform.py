@@ -11,6 +11,11 @@ records the stream before the transform.
 Inverse: the original attributes come from that stash (exactly, wiz_id
 included), or from geometry= (a dataset in the original domain, by gather key)
 when the transformed stream was read from disk.
+
+tpad= (forward) puts zero time on top of every trace before the program and
+keeps it: the transformed stream starts tpad earlier and is tpad longer. The
+inverse finds the pad from the two time axes (the stream's against the original
+domain's) and cuts it off, restoring the original nt and t0.
 """
 from __future__ import annotations
 
@@ -114,9 +119,11 @@ class TransformMixin:
                            f"key; add a sort")
         self.key_name = primary
         direction = f"{t.direction}={'y' if v[t.direction] else 'n'}"
+        self.npad = 0
         if self.forward:
             if v["geometry"] is not None:
                 self._fail("geometry", f"only used by the inverse ({direction} is the forward)")
+            self.npad = self._npad(info)
             missing = [p for p in (ax.n, ax.o, ax.d) if p not in self.given]
             if missing:
                 raise WizError(f"{self.program} {direction} (forward) needs "
@@ -127,7 +134,41 @@ class TransformMixin:
         if v["keep"]:
             self._fail("keep", f"only used by the forward transform ({direction} is the "
                                f"inverse)")
+        if v["tpad"]:
+            self._fail("tpad", f"only used by the forward transform ({direction} is the "
+                               f"inverse, which removes the forward's pad by itself)")
         return self._inverse_info(info, ax, primary)
+
+    def _npad(self, info) -> int:
+        """Forward: tpad= in samples."""
+        tpad = float(self.values["tpad"] or 0.0)
+        if tpad == 0:
+            return 0
+        if tpad < 0:
+            self._fail("tpad", "must be >= 0")
+        if info.t0 is None:
+            self._fail("tpad", "needs a stream with one t0 (here delrt varies per trace)")
+        npad = int(round(tpad / info.dt))
+        if abs(npad * info.dt - tpad) > 1e-6 * info.dt:
+            self._fail("tpad", f"must be a multiple of dt={info.dt:g} ms, got {tpad:g}")
+        return npad
+
+    def _unpad(self, info, nt: int, t0, where: str) -> None:
+        """Inverse: self.npad from the stream's time axis against the original
+        domain's (nt, t0)."""
+        if info.dt is None or t0 is None or info.t0 is None:
+            npad = 0
+        else:
+            npad = int(round((t0 - info.t0) / info.dt))
+            if abs(t0 - info.t0 - npad * info.dt) > 1e-6 * info.dt:
+                npad = -1
+        if npad < 0 or info.nt != nt + npad:
+            def axis(n, s):
+                return f"nt={n} t0={'varies' if s is None else f'{s:g}'}"
+            raise WizError(f"{self.program} inverse: the stream ({axis(info.nt, info.t0)}) "
+                           f"is not {where} ({axis(nt, t0)}) with a pad on top (the "
+                           f"forward's tpad=)")
+        self.npad = npad
 
     def _forward_info(self, info, ax, primary) -> StreamInfo:
         t = self.descriptor.transform
@@ -141,6 +182,9 @@ class TransformMixin:
             self._fail("keep", f"{ax.attribute} and tracf are set by the transform")
         self.keep = keep
         out = info.replace()
+        if self.npad:
+            out.nt = info.nt + self.npad
+            out.t0 = info.t0 - self.npad * info.dt
         out.attributes = {primary: dict(info.attributes[primary])}
         for k in keep:
             out.attributes[k] = dict(info.attributes[k])
@@ -163,6 +207,7 @@ class TransformMixin:
         out.domains.append({"id": self.domain_id, "program": self.program,
                             "axis": ax.attribute, "key": primary,
                             "settings": self.axis_settings(),
+                            "nt": info.nt, "t0": info.t0,
                             "attributes": dict(info.attributes),
                             "sort_keys": list(info.sort_keys or []),
                             "grouped": info.grouped, "origins": dict(info.origins)})
@@ -212,9 +257,13 @@ class TransformMixin:
             if primary not in ds.attributes(hidden=True):
                 self._fail("geometry", f"{path} has no attribute {primary}, the stream's "
                                        f"gather key")
-            if ds.nt != info.nt or ds.dt != info.dt:
-                self._fail("geometry", f"{path} has nt={ds.nt} dt={ds.dt:g}, the stream "
-                                       f"nt={info.nt} dt={info.dt:g}")
+            if ds.dt != info.dt:
+                self._fail("geometry", f"{path} has dt={ds.dt:g}, the stream dt={info.dt:g}")
+            try:
+                self._unpad(info, ds.nt, ds.t0, f"geometry {path}")
+            except WizError as e:
+                self._fail("geometry", str(e))
+            nt, t0 = ds.nt, ds.t0
             attrs = {n: dict(s) for n, s in ds.attributes(hidden=True).items()}
             sorted_by = list(ds.sorted_by or [])
             sort_keys = sorted_by if sorted_by and sorted_by[0].lstrip("-") == primary \
@@ -225,6 +274,8 @@ class TransformMixin:
         elif entry is not None:
             attrs, sort_keys = entry["attributes"], entry["sort_keys"] or [info.sort_keys[0]]
             origins = entry["origins"]
+            nt, t0 = entry["nt"], entry["t0"]
+            self._unpad(info, nt, t0, "the forward's input")
         else:
             raise WizError(f"no geometry for the {self.program} inverse: the "
                            f"{ax.attribute}-domain stream was read from disk (or regrouped), "
@@ -236,6 +287,8 @@ class TransformMixin:
         out.attributes = attrs
         out.sort_keys = sort_keys
         out.grouped = True
+        if self.npad:
+            out.nt, out.t0 = nt, t0
         out.origins = {**{n: o for n, o in origins.items() if n in attrs},
                        **{n: o for n, o in info.origins.items() if n in out.vectors}}
         return out
@@ -302,8 +355,13 @@ class TransformMixin:
             label = ax.attribute
             cmd = self.command(g) + [f"{t.count}={n_orig}", f"{t.positions_param}={pos_file}"]
             shape = (n_orig, g.nt)
+        vectors = g.vectors
+        if self.forward and self.npad:
+            t0 -= self.npad * dt
+            vectors = {name: np.pad(data, ((0, 0), (self.npad, 0)))
+                       for name, data in vectors.items()}
         payloads = {name: rsf.encode(data, dt, t0, o2, d2, label)
-                    for name, data in g.vectors.items()}
+                    for name, data in vectors.items()}
         return cmd, payloads, pos_file, shape, original
 
     def _execute_transform(self, cmd, payloads, pos_file, shape, original):
@@ -337,6 +395,9 @@ class TransformMixin:
                     raise WizError(f"{self.program}: inverse of gather {g.key} returned "
                                    f"{data.shape[0]} x {data.shape[1]} samples for vector "
                                    f"{name}, expected {shape[0]} x {shape[1]}")
+            if self.npad:
+                vectors = {name: np.ascontiguousarray(data[:, self.npad:])
+                           for name, data in vectors.items()}
             att = dict(g.attachments)
             stack = [e for e in att.get(ATTACH, []) if e["id"] != self.domain_id]
             if stack:

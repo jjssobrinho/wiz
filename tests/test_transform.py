@@ -206,6 +206,85 @@ def test_linear_p_in_s_per_km_whatever_x0(tmp_path):
                                o.vector("TRACE"), rtol=0, atol=1e-6)
 
 
+# ----------------------------------------------------------------------------
+# tpad: zero time on top, kept in the transformed domain
+# ----------------------------------------------------------------------------
+LIN = "sfradon adj=y x0=1000 p0=0 dp=0.01 np=76 inv=y spk=n"
+
+
+def make_shot(path):
+    """A shot (shot 1): a direct wave of intercept 20 ms from the nearest offset
+    (150 m) and a reflection, 500 ms at zero offset. Its linear tau-p model reaches
+    negative tau (tau = t - p x), which sfradon drops unless the input is padded."""
+    from test_radon import ricker
+    x = 150.0 + 25.0 * np.arange(NX)
+    data = np.array([ricker(20 + xi / 1.5) + ricker(np.hypot(500, xi / 1.6)) for xi in x])
+    with wiz.DatasetWriter(path, nt=NT, dt=DT, t0=0.0, sorted_by=["shot"]) as w:
+        w.define("offset", "f32", units="m")
+        w.append({"TRACE": data.astype(np.float32)},
+                 {"shot": np.ones(NX, np.int32), "offset": x.astype(np.float32)})
+    return wiz.open(path)
+
+
+@needs_sfradon
+def test_tpad_keeps_negative_tau(tmp_path):
+    src = make_shot(tmp_path / "s.wiz")
+    run_job(job(tmp_path, f"in file=s.wiz\n{LIN}\nsfradon adj=n x0=1000\nout file=o.wiz\n"))
+    run_job(job(tmp_path, f"in file=s.wiz\n{LIN} tpad=200\nout file=p.wiz\n"
+                          f"sfradon adj=n x0=1000\nout file=o2.wiz\n", "pad.job"))
+    p = wiz.open(tmp_path / "p.wiz")
+    assert (p.nt, p.t0) == (NT + 50, -200.0)
+    o, o2 = wiz.open(tmp_path / "o.wiz"), wiz.open(tmp_path / "o2.wiz")
+    assert (o2.nt, o2.t0) == (NT, 0.0)
+    assert rel(o.vector("TRACE"), src.vector("TRACE")) > 0.05        # the fan
+    assert rel(o2.vector("TRACE"), src.vector("TRACE")) < 0.03
+    for n in src.attributes(hidden=True):
+        np.testing.assert_array_equal(o2.header(n), src.header(n), err_msg=n)
+
+    # read back from disk: the pad is found from geometry='s time axis
+    run_job(job(tmp_path, "in file=p.wiz\nsfradon adj=n x0=1000 geometry=s.wiz\n"
+                          "out file=back.wiz\n", "back.job"))
+    back = wiz.open(tmp_path / "back.wiz")
+    assert (back.nt, back.t0) == (NT, 0.0)
+    np.testing.assert_allclose(back.vector("TRACE"), o2.vector("TRACE"), rtol=0, atol=1e-6)
+
+
+@needs_sfradon
+def test_tpad_same_with_workers(tmp_path):
+    make_cmps(tmp_path / "a.wiz", ncdp=4)
+    for name, w in (("one", ""), ("w", " workers=3")):
+        run_job(job(tmp_path, f"in file=a.wiz\n{FWD} tpad=100{w}\n{INV}{w}\n"
+                              f"out file={name}.wiz\n", f"{name}.job"))
+    a, b = wiz.open(tmp_path / "one.wiz"), wiz.open(tmp_path / "w.wiz")
+    assert (a.nt, a.t0) == (NT, 0.0)
+    np.testing.assert_array_equal(a.vector("TRACE"), b.vector("TRACE"))
+
+
+@needs_sfradon
+def test_tpad_checks(tmp_path):
+    make_shot(tmp_path / "s.wiz")
+
+    def check(body, match, name):
+        with pytest.raises(WizError, match=match):
+            load_job(job(tmp_path, body, name)).validate(static=True)
+
+    check(f"in file=s.wiz\n{LIN} tpad=10\n", r"parameter 'tpad': must be a multiple of "
+                                             r"dt=4 ms, got 10", "a.job")
+    check(f"in file=s.wiz\n{LIN} tpad=-8\n", r"parameter 'tpad': must be >= 0", "b.job")
+    check(f"in file=s.wiz\n{LIN}\nsfradon adj=n x0=1000 tpad=8\n",
+          r"parameter 'tpad': only used by the forward transform", "c.job")
+    # a padded p domain against a geometry that does not fit it
+    run_job(job(tmp_path, f"in file=s.wiz\n{LIN} tpad=200\nout file=p.wiz\n", "p.job"))
+    with wiz.DatasetWriter(tmp_path / "late.wiz", nt=NT, dt=DT, t0=100.0,
+                           sorted_by=["shot"]) as w:
+        w.define("offset", "f32", units="m")
+        w.append({"TRACE": np.zeros((NX, NT), np.float32)},
+                 {"shot": np.ones(NX, np.int32), "offset": np.zeros(NX, np.float32)})
+    check("in file=p.wiz\nsfradon adj=n x0=1000 geometry=late.wiz\n",
+          r"parameter 'geometry': sfradon inverse: the stream \(nt=350 t0=-200\) is not "
+          r"geometry .*late.wiz \(nt=300 t0=100\) with a pad on top", "d.job")
+
+
 @needs_sfradon
 def test_inverse_must_match_the_forward_axis_settings(tmp_path):
     make_cmps(tmp_path / "a.wiz")

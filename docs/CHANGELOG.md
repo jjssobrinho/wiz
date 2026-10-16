@@ -29,6 +29,14 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
   replacing an existing output.
 
 ### External programs
+- Transforms take `tpad=` (ms, forward, default 0): zero time on top of each
+  trace before the program, kept in the transformed stream (it starts `tpad`
+  earlier, `t0` negative), so model energy at negative tau is not cut off. With
+  `sfradon` linear on shots, the direct wave and far-offset reflections reach
+  negative tau; without the pad that energy is lost and the inverse shows a fan
+  of lines from zero offset and time. The inverse finds the pad from the time
+  axes (the forward's input, or `geometry=`) and removes it. Transforms may now
+  change `nt` as their validation declares.
 - `sfradon` linear transform: the `p` attribute is now true slowness in s/km for
   any `x0` (`1000 * p / x0`; it was `1000 * p`, right only for `x0=1`). Transform
   axes take `divide_by:`; descriptors list in `match:` the parameters an inverse

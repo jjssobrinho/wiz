@@ -188,7 +188,8 @@ A transform maps each gather's n traces to m traces along another axis, with the
 same number of samples, and back: `sfradon adj=y` (forward, offsets to p or q) and
 `adj=n` (inverse). Every vector of the stream is transformed with the same
 parameters, so they stay aligned; there is no `vector=`/`out=`. The flow checks
-that a transform keeps `nt` and the gather key.
+that a transform keeps the gather key and the `nt` its validation declares (the
+same, unless `tpad=`).
 
 ```
 sfradon adj=y parab=y x0=3000 np=141 p0=-0.1 dp=0.005 keep=wb_twt   # forward to q
@@ -211,6 +212,18 @@ sfradon adj=n parab=y x0=3000                                        # back to o
   `geometry=` may also name a dataset that an `out` earlier in the same flow
   writes: it exists only when the flow ends, so validation uses what that `out`
   writes and the run uses the forward's stash.
+* **`tpad=`** (ms, forward, default 0: the program's own result). Zero time added
+  on top of every trace before the program and kept: the transformed stream starts
+  `tpad` earlier (negative `t0`; SU `delrt`) and is `tpad` longer. `sfradon` works
+  on a padded FFT internally but writes tau from `t0` on, so model energy at
+  negative tau is dropped. In linear tau-p tau is the time at zero offset
+  (`tau = t - p x`): on shot gathers the direct wave has tau near 0 and far-offset
+  reflections reach negative tau at large p, and without the pad the inverse shows
+  a fan of lines from zero offset and time. `tpad=500` was enough on a 3 km
+  marine spread (round-trip residual 8.4% to 4.3%). The inverse needs no
+  parameter: it removes the pad found by comparing its stream's `nt`/`t0` with the
+  original domain's (the forward's input, or `geometry=`). A mute or mask in the
+  transformed domain must cover the padded part too.
 * **Descriptor.**
 
   ```yaml

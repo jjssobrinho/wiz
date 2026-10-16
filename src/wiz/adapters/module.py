@@ -42,6 +42,10 @@ TRANSFORM_PARAMS = (     # transforms run every vector, so no vector=/out=
     Param("geometry", "path", help="inverse: a dataset in the original domain, for a "
                                    "transformed stream read from disk (otherwise the "
                                    "forward's stash in this flow is used)"),
+    Param("tpad", "float", default=0.0, units="ms",
+          help="forward: zero time added on top of each trace before the program, kept "
+               "in the output (it then starts tpad earlier), so model energy at negative "
+               "time is not cut off; the inverse removes it. A multiple of dt"),
 )
 WORKERS = Param("workers", "int", default=1,
                 help="gathers processed at once (program runs in parallel); the results "
