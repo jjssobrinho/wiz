@@ -216,14 +216,18 @@ sfradon adj=n parab=y x0=3000                                        # back to o
     direction: {param: adj, forward: true}       # bool parameter: true = forward
     positions: {param: offset, attribute: offset}  # file of positions passed as offset=
     count: nx                                    # filled by wiz for the inverse
+    match: [parab, x0]                           # the inverse must repeat these
     axis:                                        # the first entry whose when: matches
       - {when: {parab: true}, attribute: q, units: ms, scale: 1000, n: np, o: p0, d: dp}
-      - {when: {parab: false}, attribute: p, units: s/km, scale: 1000, n: np, o: p0, d: dp}
+      - {when: {parab: false}, attribute: p, units: s/km, scale: 1000, divide_by: x0, n: np, o: p0, d: dp}
   ```
 
-  The axis values are `scale * (o + d * i)` for `i < n`, from the parameters,
-  checked against the program's output header; the inverse reads them back (they
-  must be regular). `positions.param` and `count` are filled by wiz and must not be
+  The axis values are `scale * (o + d * i) / divide_by` for `i < n`, from the
+  parameters (`divide_by` optional: `sfradon` linear p is in seconds per `x0`
+  metres, so p in s/km is `1000 * p / x0`), checked against the program's output
+  header; the inverse reads them back (they must be regular). The forward records
+  the `match:` parameters (default: the `when:` ones and `divide_by`), and an
+  inverse in the same flow with other values is refused. `positions.param` and `count` are filled by wiz and must not be
   declared parameters. Transforms are Madagascar programs in gather mode, and take
   `workers=` like every gather-mode adapter.
 

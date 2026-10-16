@@ -43,11 +43,13 @@
                       "properties": {"param": {"$ref": "#/$defs/identifier"},
                                      "attribute": {"$ref": "#/$defs/identifier"}}},
         "count": {"$ref": "#/$defs/identifier"},
+        "match": {"type": "array", "items": {"$ref": "#/$defs/identifier"}},
         "axis": {"type": "array", "minItems": 1, "items": {
           "type": "object", "additionalProperties": false, "required": ["attribute", "n", "o", "d"],
           "properties": {"when": {"type": "object", "additionalProperties": {"type": "boolean"}},
                          "attribute": {"$ref": "#/$defs/identifier"}, "units": {"type": "string"},
                          "scale": {"type": "number", "not": {"const": 0}},
+                         "divide_by": {"$ref": "#/$defs/identifier"},
                          "n": {"$ref": "#/$defs/identifier"}, "o": {"$ref": "#/$defs/identifier"},
                          "d": {"$ref": "#/$defs/identifier"}}}}
       }

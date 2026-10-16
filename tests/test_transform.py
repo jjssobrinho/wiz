@@ -161,6 +161,39 @@ def test_stream_info_dry_run_and_editor(tmp_path, capsys):
 
 
 @needs_sfradon
+def test_linear_p_in_s_per_km_whatever_x0(tmp_path):
+    """sfradon's linear p is in seconds per x0 metres: the attribute p (s/km) is
+    1000 * p / x0, whatever x0 the job uses."""
+    src = make_cmps(tmp_path / "a.wiz")
+    lin = "sfradon adj=y np=11 dp=0.1 inv=y spk=n"
+    run_job(job(tmp_path, f"in file=a.wiz\n{lin} x0=3000 p0=-0.6\n"
+                          "sfradon adj=n x0=3000\nout file=o.wiz\n"))
+    o = wiz.open(tmp_path / "o.wiz")
+    np.testing.assert_array_equal(o.header("wiz_id"), src.header("wiz_id"))
+    run_job(job(tmp_path, f"in file=a.wiz\n{lin} x0=3000 p0=-0.6\nout file=p.wiz\n", "p.job"))
+    p = wiz.open(tmp_path / "p.wiz")
+    np.testing.assert_allclose(p.header("p")[:11], 1000 * (-0.6 + 0.1 * np.arange(11)) / 3000,
+                               rtol=1e-6)              # -0.2 .. 0.133 s/km
+    assert p.attributes()["p"]["units"] == "s/km"
+    run_job(job(tmp_path, "in file=p.wiz\nsfradon adj=n x0=3000 geometry=a.wiz\n"
+                          "out file=back.wiz\n", "back.job"))
+    np.testing.assert_allclose(wiz.open(tmp_path / "back.wiz").vector("TRACE"),
+                               o.vector("TRACE"), rtol=0, atol=1e-6)
+
+
+@needs_sfradon
+def test_inverse_must_match_the_forward_axis_settings(tmp_path):
+    make_cmps(tmp_path / "a.wiz")
+    with pytest.raises(WizError, match="parameter 'x0': the forward transform used x0=3000.0; "
+                                       "the inverse must use the same value, got x0=1.0"):
+        load_job(job(tmp_path, f"in file=a.wiz\n{FWD}\nsfradon adj=n parab=y\n")
+                 ).validate(static=True)
+    with pytest.raises(WizError, match="expects the p domain"):   # parab differs: no p
+        load_job(job(tmp_path, f"in file=a.wiz\n{FWD}\nsfradon adj=n x0=3000\n",
+                     "b.job")).validate(static=True)
+
+
+@needs_sfradon
 def test_inverse_needs_the_q_domain(tmp_path):
     make_cmps(tmp_path / "a.wiz")
     with pytest.raises(WizError, match=r"sfradon adj=n \(inverse\) expects the q domain "

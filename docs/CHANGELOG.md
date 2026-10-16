@@ -29,6 +29,11 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
   replacing an existing output.
 
 ### External programs
+- `sfradon` linear transform: the `p` attribute is now true slowness in s/km for
+  any `x0` (`1000 * p / x0`; it was `1000 * p`, right only for `x0=1`). Transform
+  axes take `divide_by:`; descriptors list in `match:` the parameters an inverse
+  must repeat from its forward (`sfradon`: `parab`, `x0`), and a mismatch in the
+  same flow is an error.
 - `transform` trace behavior: one gather in, one out with the same key and `nt`,
   any number of traces (checked by the flow). `sfradon` is a curated transform
   descriptor: `adj=y` to p (s/km) or q (ms, `parab=y`) keeping the gather key and

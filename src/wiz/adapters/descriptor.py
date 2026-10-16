@@ -96,7 +96,8 @@ class Ensemble:
 @dataclass(frozen=True)
 class TransformAxis:
     """The model axis of a transform, when its bool parameters match `when`: the
-    attribute it becomes (values scale * (o + d * i), i < n, from parameters)."""
+    attribute it becomes, with values scale * (o + d * i) / divide_by, i < n, from
+    parameters (divide_by: an optional float parameter, e.g. sfradon's x0 for p)."""
     when: tuple[tuple[str, bool], ...]
     attribute: str
     units: str | None
@@ -104,6 +105,7 @@ class TransformAxis:
     n: str
     o: str
     d: str
+    divide_by: str | None = None
 
 
 @dataclass(frozen=True)
@@ -118,6 +120,7 @@ class Transform:
     positions_attribute: str
     count: str
     axes: tuple[TransformAxis, ...]
+    match: tuple[str, ...] = ()     # parameters the inverse must repeat from the forward
 
 
 @dataclass(frozen=True)
@@ -351,8 +354,9 @@ def _transform(v, data, by_name, fail) -> Transform | None:
         fail("trace_behavior: transform is for Madagascar programs (gather mode)")
     if "axis2" in data:
         fail("a transform has no axis2: its axes come from transform:")
-    if not isinstance(v, dict) or set(v) != {"direction", "positions", "count", "axis"}:
-        fail("transform: needs direction, positions, count and axis")
+    if not isinstance(v, dict) or not {"direction", "positions", "count", "axis"} <= set(v) \
+            or set(v) - {"direction", "positions", "count", "axis", "match"}:
+        fail("transform: needs direction, positions, count and axis (and optionally match)")
 
     def param(name, types, what):
         p = by_name.get(name)
@@ -381,9 +385,9 @@ def _transform(v, data, by_name, fail) -> Transform | None:
         fail("transform: axis must be a non-empty list")
     for a in v["axis"]:
         if not isinstance(a, dict) or not {"attribute", "n", "o", "d"} <= set(a) or \
-                set(a) - {"when", "attribute", "units", "scale", "n", "o", "d"}:
+                set(a) - {"when", "attribute", "units", "scale", "divide_by", "n", "o", "d"}:
             fail(f"transform: axis entry {a!r} needs attribute, n, o, d (and optionally "
-                 f"when, units, scale)")
+                 f"when, units, scale, divide_by)")
         if not isinstance(a["attribute"], str) or not a["attribute"].isidentifier() or \
                 a["attribute"] != a["attribute"].lower():
             fail(f"transform: axis attribute {a['attribute']!r} must be an attribute name")
@@ -395,13 +399,24 @@ def _transform(v, data, by_name, fail) -> Transform | None:
         param(a["n"], ("int",), "axis n")
         param(a["o"], ("float",), "axis o")
         param(a["d"], ("float",), "axis d")
+        if a.get("divide_by") is not None:
+            param(a["divide_by"], ("float",), "axis divide_by")
         scale = a.get("scale", 1)
         if isinstance(scale, bool) or not isinstance(scale, (int, float)) or scale == 0:
             fail(f"transform: axis scale {scale!r} must be a non-zero number")
         axes.append(TransformAxis(tuple(when.items()), a["attribute"], a.get("units"),
-                                  float(scale), a["n"], a["o"], a["d"]))
+                                  float(scale), a["n"], a["o"], a["d"], a.get("divide_by")))
+    match = v.get("match")
+    if match is None:           # default: what selects and scales the axis
+        match = list(dict.fromkeys([k for a in axes for k, _ in a.when]
+                                   + [a.divide_by for a in axes if a.divide_by]))
+    if not isinstance(match, list) or not all(isinstance(m, str) for m in match):
+        fail("transform: match must be a list of parameter names")
+    for m in match:
+        if m not in by_name or m == d["param"]:
+            fail(f"transform: match {m!r} must name a parameter (not the direction)")
     return Transform(d["param"], d["forward"], pos["param"], pos["attribute"], v["count"],
-                     tuple(axes))
+                     tuple(axes), tuple(match))
 
 
 def _axis2(v, fail) -> Axis2:

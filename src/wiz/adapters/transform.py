@@ -80,6 +80,18 @@ class TransformMixin:
         raise WizError(f"{self.program}: no transform axis matches the parameters "
                        f"({', '.join(f'{k}={self.values.get(k)}' for ax in t.axes for k, _ in ax.when)})")
 
+    def axis_scale(self) -> float:
+        """The factor from the program's model axis to the attribute's units."""
+        ax = self.axis
+        if ax.divide_by is None:
+            return ax.scale
+        return ax.scale / float(self.values[ax.divide_by])
+
+    def axis_settings(self) -> dict:
+        """The parameters an inverse must repeat from its forward (descriptor
+        transform match:, e.g. sfradon parab and x0)."""
+        return {k: self.values.get(k) for k in self.descriptor.transform.match}
+
     def _fail(self, param, msg):
         raise ParamError(self.name, param, f"parameter {param!r}: {msg}" if param else msg,
                          at_value=param is not None)
@@ -91,6 +103,8 @@ class TransformMixin:
             self._fail("workers", "must be >= 1")
         self.info_in = info
         self.axis = ax = self.transform_axis()
+        if ax.divide_by is not None and not self.values[ax.divide_by]:
+            self._fail(ax.divide_by, "must not be 0 (the model axis is divided by it)")
         if info.t0 is None and "delrt" not in info.attributes:
             raise WizError("the stream has no t0 and no delrt attribute; Madagascar needs o1")
         primary = info.sort_keys[0].lstrip("-") if info.sort_keys else None
@@ -147,6 +161,7 @@ class TransformMixin:
         self.domain_id = f"{self.name}@{(self.step or 0) + 1}"
         out.domains.append({"id": self.domain_id, "program": self.program,
                             "axis": ax.attribute, "key": primary,
+                            "settings": self.axis_settings(),
                             "attributes": dict(info.attributes),
                             "sort_keys": list(info.sort_keys or []),
                             "grouped": info.grouped, "origins": dict(info.origins)})
@@ -167,6 +182,12 @@ class TransformMixin:
                          if out.domains[i]["axis"] == ax.attribute), None)
         entry = out.domains.pop(entry_at) if entry_at is not None else None
         self.domain_id = entry["id"] if entry else None
+        if entry is not None:
+            mine = self.axis_settings()
+            for k, used in (entry.get("settings") or {}).items():
+                if k in mine and mine[k] != used:
+                    self._fail(k, f"the forward transform used {k}={used}; the inverse must "
+                                  f"use the same value, got {k}={mine[k]}")
         self.geometry = None
         if v["geometry"] is not None:
             path = v["geometry"]
@@ -257,8 +278,8 @@ class TransformMixin:
             original = self._original_headers(g)
             n_orig = len(original[t.positions_attribute])
             rsf.write_file(pos_file, np.asarray(original[t.positions_attribute], np.float64))
-            values = np.asarray(g.headers[ax.attribute], np.float64) / ax.scale
-            o2, d2 = _regular(self.program, ax.attribute, values, g.key, ax.scale)
+            values = np.asarray(g.headers[ax.attribute], np.float64) / self.axis_scale()
+            o2, d2 = _regular(self.program, ax.attribute, values, g.key, self.axis_scale())
             label = ax.attribute
             cmd = self.command(g) + [f"{t.count}={n_orig}", f"{t.positions_param}={pos_file}"]
             shape = (n_orig, g.nt)
@@ -323,7 +344,7 @@ class TransformMixin:
                                f"trace {bad + 1}); keep= only takes attributes constant per "
                                f"gather")
             headers[k] = np.full(n, col[0], dtype=col.dtype)
-        headers[ax.attribute] = (ax.scale * (o + d * np.arange(n))).astype(np.float32)
+        headers[ax.attribute] = (self.axis_scale() * (o + d * np.arange(n))).astype(np.float32)
         headers["tracf"] = np.arange(1, n + 1, dtype=np.int32)
         if "wiz_id" in self.info_out.attributes:
             headers["wiz_id"] = self.flow.new_ids(n) if self.flow is not None else \
