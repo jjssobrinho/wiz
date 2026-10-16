@@ -6,6 +6,11 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
 ## Unreleased
 
 ### Modules
+- `autocorr length=L`: the autocorrelation of each trace (FFT, zero-padded so no
+  lag wraps), lags -L/2 .. +L/2, appended after the last sample: 3500 ms of data
+  and `length=1000` give 4500 ms with lag 0 at 4000 ms (attribute `ac_lag0`).
+  `vectors=` (default TRACE; the others get zeros), an optional `from=`/`to=`
+  window (expressions), `scale=peak|one|none`. `timegate` removes it again.
 - `timegate time=T`: extend the traces with zeros, or cut them, to end at `T` ms
   (`t0` unchanged). `shift time=S`: move the samples `S` ms along the time axis
   (zeros fill in, nothing wraps), `S` a number or a per-trace expression in whole

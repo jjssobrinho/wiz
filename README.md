@@ -270,6 +270,24 @@ attributes delete names=wb_twt
 attributes rename from=offset to=dist
 ```
 
+### `autocorr`
+
+Append each trace's autocorrelation (a window of it, lag 0 in the middle) after its last sample. (trace behavior `1:1`)
+
+| parameter | type | default | description |
+|-----------|------|---------|-------------|
+| `length` **required** | float |  | length appended to the traces, lags -length/2 .. +length/2 with lag 0 at the last time + length/2; a multiple of 2*dt |
+| `vectors` | vectors |  | vectors autocorrelated (default: TRACE); the others get zeros appended |
+| `from` | expr |  | window start in ms: a number, attribute or expression (default: the trace start) |
+| `to` | expr |  | window end in ms, inclusive (default: the trace end) |
+| `scale` | str | `peak` | peak: lag 0 equals the trace's largest absolute amplitude (displays with the data); one: lag 0 = 1; none: the raw sums (one of `peak`, `one`, `none`) |
+
+```
+autocorr length=1000
+autocorr length=1000 from=wb_twt to=wb_twt+2000 vectors=TRACE,MODEL
+autocorr length=500 scale=one
+```
+
 ### `in`
 
 Read traces from a wiz dataset or an SU file, optionally merging vectors of others. (source)
@@ -573,6 +591,9 @@ shift time=500          # the data now from 500 to 4000 ms
 shift time=-500
 timegate time=3500      # the original traces
 ```
+
+`autocorr length=L` appends each trace's autocorrelation the same way (lag 0 at
+the last time + L/2, in `ac_lag0`); `timegate` at the original end takes it away.
 
 Unlike a transform's `tpad=`, which moves `t0`, these keep `t0`: the times of the
 samples are the same, the data sits elsewhere on them.
