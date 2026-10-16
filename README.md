@@ -407,6 +407,22 @@ radon_demult type=parabolic x0=3000 qmin=-100 qmax=500 nq=121 cut=60 taper=20 ou
 radon_demult type=linear pmin=-0.5 pmax=0.5 np=101 cut=0.1 keep=primaries out=PRIM_RT
 ```
 
+### `shift`
+
+Shift the samples in time (later if positive); zeros fill in, nothing wraps. (trace behavior `1:1`)
+
+| parameter | type | default | description |
+|-----------|------|---------|-------------|
+| `time` **required** | expr |  | shift in ms (positive: later): a number, attribute or expression, a whole number of samples on every trace |
+| `vectors` | vectors |  | vectors to shift (default: all) |
+| `attributes` | keys |  | time attributes (ms) shifted by the same amount, e.g. wb_twt |
+
+```
+shift time=500
+shift time=-500 vectors=TRACE
+shift time=-round(wb_twt/2)*2 attributes=wb_twt
+```
+
 ### `sort`
 
 Sort traces by keys; the first key defines the gathers. (trace behavior `barrier` (param-dependent))
@@ -442,6 +458,19 @@ stats vector=TRACE
 stats vector=TRACE per=gather summary=stats.csv
 stats vector=MODEL per=trace want=rms,max out=m
 stats vector=TRACE from=wb_twt to=wb_twt+500 want=rms,max,min
+```
+
+### `timegate`
+
+Extend (zeros at the end) or cut the traces to end at a given time. (trace behavior `1:1`)
+
+| parameter | type | default | description |
+|-----------|------|---------|-------------|
+| `time` **required** | float |  | time of the last sample (the length wiz info shows); on the sample grid, after t0 |
+
+```
+timegate time=4500
+timegate time=3500
 ```
 
 ### `traces`
@@ -524,6 +553,29 @@ ends the time stays constant (sumute uses the trace start time on the left). Not
 copied: sumute's `mode=4` width lookup at an uninitialized position (only constant
 `twindow` works there), its taper writing past the trace end, and the binary
 `xfile`/`tfile` inputs.
+
+### Time axis: `timegate` and `shift`
+
+`timegate time=T` sets the time of the last sample (the length `wiz info` shows):
+zeros are added at the end, or the samples after `T` are dropped; `t0` stays.
+`shift time=S` moves the samples `S` ms later (earlier if negative) on the same
+axis: zeros fill in, and what moves past either end is lost, never wrapped (both
+log a warning when non-zero samples are lost). Shifts are whole samples, so a
+shift and its negative give back the data exactly; `time=` may be an expression
+per trace, rounded to the grid by hand (`time=-round(wb_twt/4)*4`), and
+`attributes=wb_twt` moves time attributes along. To make room around the data
+and take it away again:
+
+```
+timegate time=4500      # 3500 ms -> 4500 ms
+shift time=500          # the data now from 500 to 4000 ms
+...                     # processing that needs room above the data
+shift time=-500
+timegate time=3500      # the original traces
+```
+
+Unlike a transform's `tpad=`, which moves `t0`, these keep `t0`: the times of the
+samples are the same, the data sits elsewhere on them.
 
 ## Python
 

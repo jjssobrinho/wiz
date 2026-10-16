@@ -6,6 +6,12 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
 ## Unreleased
 
 ### Modules
+- `timegate time=T`: extend the traces with zeros, or cut them, to end at `T` ms
+  (`t0` unchanged). `shift time=S`: move the samples `S` ms along the time axis
+  (zeros fill in, nothing wraps), `S` a number or a per-trace expression in whole
+  samples; `vectors=` (default all) and `attributes=` (time attributes moved
+  along). Both warn when non-zero samples are lost. Together they make room around
+  the data and take it away exactly.
 - `stats` and `wiz stats`: Madagascar's `sfattr` statistics (rms, mean, norm
   with `lval=`, var, std, max/min, nonzero, samples, short) for a vector, over
   the stream (`per=all`, the default), per gather (report lines and a `summary=`
