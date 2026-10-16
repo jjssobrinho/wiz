@@ -456,6 +456,20 @@ sort keys=fldr,offset
 sort keys=fldr,-offset scope=gather
 ```
 
+### `stack`
+
+Stack each gather to one trace (after SU's sustack), reducing every attribute. (trace behavior `reducing`; requires gathers)
+
+| parameter | type | default | description |
+|-----------|------|---------|-------------|
+| `normpow` | float | `1.0` | divide each sample by the number of non-zero values stacked to this power (0: no division), as sustack |
+| `reduce` | strs |  | name:rule for attributes that vary within a gather, rule one of mean, median, min, max, first, last, sum (default: mean for floats, first for integers; offset is 0 unless given here) |
+
+```
+stack
+stack normpow=0 reduce=offset:max,wb_twt:median
+```
+
 ### `stats`
 
 Sample statistics of a vector (after Madagascar's sfattr): over the whole stream, per gather, or per trace as attributes; gathers pass through. (trace behavior `1:1`)
@@ -571,6 +585,29 @@ ends the time stays constant (sumute uses the trace start time on the left). Not
 copied: sumute's `mode=4` width lookup at an uninitialized position (only constant
 `twindow` works there), its taper writing past the trace end, and the binary
 `xfile`/`tfile` inputs.
+
+### Stacking: `stack` and SU's `sustack`
+
+`stack` stacks each gather to one trace with sustack's samples (sum, each sample
+divided by the number of non-zero values stacked to the power `normpow`), on every
+vector, and keeps every attribute. The `sustack` adapter only sees SU header
+fields, so it drops custom attributes (`wb_twt`, `shot`, ...); `stack` reduces
+them: a value shared by the whole gather is kept exactly, one that varies is
+reduced by `mean` (floats) or `first` (integers, as sustack's header), or by the
+rule given in `reduce=name:rule` (`mean`, `median`, `min`, `max`, `first`, `last`,
+`sum`). The log lists the attributes that varied and how they were reduced.
+
+```
+sort keys=cdp,offset
+stack                                       # nhs = fold, offset = 0, as sustack
+stack normpow=0 reduce=offset:max,wb_twt:median
+```
+
+As sustack: `nhs` is the fold, `tracl` counts the output traces, `offset` is 0
+unless reduced by a rule (or the gather key). Differences: the fold adds up the
+`nhs` of every stacked trace (sustack only the first's), stacked traces get fresh
+`wiz_id`s, and gathers are the stream's (sort on the key to stack on; there is no
+`key=`). `tests/test_stack.py` checks the samples against sustack.
 
 ### Time axis: `timegate` and `shift`
 

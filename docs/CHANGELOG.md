@@ -6,6 +6,12 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
 ## Unreleased
 
 ### Modules
+- `stack`: one trace per gather with SU sustack's samples (`normpow`, checked
+  against sustack) on every vector, keeping every attribute: constant ones exactly,
+  varying ones reduced (`mean` for floats, `first` for integers, or
+  `reduce=name:rule`: mean, median, min, max, first, last, sum). `nhs` = fold
+  (adding up stacked `nhs`), `tracl` renumbered, `offset` 0 unless reduced, fresh
+  `wiz_id`s; the log lists the attributes that varied.
 - `autocorr length=L`: the autocorrelation of each trace (FFT, zero-padded so no
   lag wraps), lags -L/2 .. +L/2, appended after the last sample: 3500 ms of data
   and `length=1000` give 4500 ms with lag 0 at 4000 ms (attribute `ac_lag0`).
