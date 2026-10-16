@@ -94,6 +94,9 @@ class StreamInfo:
                 {"id", "program", "axis", "key", "attributes", "sort_keys",
                 "grouped", "origins"} describes the stream before it, which the
                 matching inverse restores
+    written     wiz datasets that out writes earlier in the flow (complete only when
+                the flow ends): resolved path -> {"by", "attributes", "sort_keys",
+                "nt", "dt"}, so a later geometry= can name one statically
     """
     nt: int
     dt: float
@@ -105,6 +108,7 @@ class StreamInfo:
     removed: dict[str, str] = field(default_factory=dict)
     origins: dict[str, dict] = field(default_factory=dict)
     domains: list[dict] = field(default_factory=list)
+    written: dict[str, dict] = field(default_factory=dict)
 
     def has(self, name: str) -> bool:
         return name in self.attributes
@@ -131,6 +135,7 @@ class StreamInfo:
         changes.setdefault("removed", dict(self.removed))
         changes.setdefault("origins", copy.deepcopy(self.origins))
         changes.setdefault("domains", copy.deepcopy(self.domains))
+        changes.setdefault("written", copy.deepcopy(self.written))
 
         if self.sort_keys is not None:
             changes.setdefault("sort_keys", list(self.sort_keys))

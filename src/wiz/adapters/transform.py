@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import shutil
 import tempfile
+from pathlib import Path
 
 import numpy as np
 
@@ -189,7 +190,20 @@ class TransformMixin:
                     self._fail(k, f"the forward transform used {k}={used}; the inverse must "
                                   f"use the same value, got {k}={mine[k]}")
         self.geometry = None
-        if v["geometry"] is not None:
+        self.geometry_written = written = info.written.get(str(Path(v["geometry"]).resolve())) \
+            if v["geometry"] is not None else None
+        if written is not None:
+            # out writes it earlier in this flow, complete only when the flow ends:
+            # the forward's stash (the same original traces) is what the inverse uses
+            if entry is None:
+                self._fail("geometry", f"{v['geometry']} is written by {written['by']} in "
+                                       f"this flow and exists only when the flow ends, and "
+                                       f"no {self.program} forward in this flow precedes the "
+                                       f"inverse; run the inverse in a later job")
+            if primary not in written["attributes"]:
+                self._fail("geometry", f"{v['geometry']} (written by {written['by']}) has "
+                                       f"no attribute {primary}, the stream's gather key")
+        if v["geometry"] is not None and written is None:
             path = v["geometry"]
             try:
                 ds = Dataset.open(path, "r")
@@ -257,6 +271,11 @@ class TransformMixin:
                     raise WizError(f"gather {g.key}: the forward transform had {n_fwd} "
                                    f"traces, geometry {self.geometry.path} has {n_geo}")
             return geo
+        if stash is None and self.geometry_written is not None:
+            raise WizError(f"gather {g.key} carries no stash of its original traces (it "
+                           f"was regrouped since the forward transform), and geometry= is "
+                           f"written by {self.geometry_written['by']} in this flow, complete "
+                           f"only when the flow ends; run the inverse in a later job")
         if stash is None:
             raise WizError(f"gather {g.key} carries no stash of its original traces (it "
                            f"was regrouped or read from disk since the forward transform); "

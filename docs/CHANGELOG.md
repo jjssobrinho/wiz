@@ -34,6 +34,10 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
   axes take `divide_by:`; descriptors list in `match:` the parameters an inverse
   must repeat from its forward (`sfradon`: `parab`, `x0`), and a mismatch in the
   same flow is an error.
+- Transform inverse: `geometry=` may name a dataset that an `out` earlier in the
+  same flow writes (it exists only when the flow ends). Validation, and so the
+  editor, uses what that `out` writes; the run restores the traces from the
+  forward's stash. Without a forward before it, the inverse asks for a later job.
 - `transform` trace behavior: one gather in, one out with the same key and `nt`,
   any number of traces (checked by the flow). `sfradon` is a curated transform
   descriptor: `adj=y` to p (s/km) or q (ms, `parab=y`) keeping the gather key and

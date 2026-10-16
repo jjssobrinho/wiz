@@ -106,6 +106,31 @@ def test_forward_out_in_inverse_with_geometry(tmp_path):
 
 
 @needs_sfradon
+def test_geometry_written_earlier_in_the_same_flow(tmp_path):
+    """out writes the geometry before the forward: it exists only when the flow
+    ends, so validation (the editor too) uses what out writes, and the run the stash."""
+    src = make_cmps(tmp_path / "a.wiz")
+    text = (f"in file=a.wiz\nout file=orig.wiz\n{FWD}\nout file=q.wiz\n"
+            f"{INV} geometry=./orig.wiz\nout file=back.wiz\n")
+    j = job(tmp_path, text)
+    infos = load_job(j).validate(static=True)
+    assert "offset" in infos[-1].attributes and "q" not in infos[-1].attributes
+    assert not (tmp_path / "orig.wiz").exists()
+    run_job(j)
+    back = wiz.open(tmp_path / "back.wiz")
+    for n in src.attributes(hidden=True):
+        np.testing.assert_array_equal(back.header(n), src.header(n), err_msg=n)
+    assert rel(back.vector("TRACE"), src.vector("TRACE")) < 0.02
+
+    # no forward in this flow: there is no stash, and orig2.wiz is not there yet
+    with pytest.raises(WizError, match=r"parameter 'geometry': .*orig2.wiz is written by "
+                                       r".*\(out\) in this flow .* run the inverse in a "
+                                       r"later job"):
+        load_job(job(tmp_path, f"in file=q.wiz\nout file=orig2.wiz\n{INV} "
+                               f"geometry=orig2.wiz\n", "n.job")).validate(static=True)
+
+
+@needs_sfradon
 def test_count_mismatch_between_stash_and_geometry(tmp_path):
     make_cmps(tmp_path / "a.wiz")
     other = tmp_path / "short.wiz"                      # cdp 1 with 47 traces, not 48

@@ -10,6 +10,7 @@ from ..dataset import (DEFAULT_VECTOR, Dataset, DatasetWriter, WizError, _tmp_si
                        is_vector_name)
 from ..formatting import format_number
 from ..runtime import Gather, Module, Param, StreamInfo, register_module
+from ..runtime.effects import module_label
 from ..runtime.errors import ParamError
 from ..select import combined_mask
 from ..sorting import read_ordered, runs, sort_permutation
@@ -413,7 +414,13 @@ class Out(Module):
                 break
             sort.append(k)
         self.sorted_by = sort or None
-        return info.replace()
+        out = info.replace()
+        if fmt == "wiz":
+            out.written[str(path.resolve())] = {
+                "by": module_label(self), "nt": info.nt, "dt": info.dt,
+                "attributes": {n: dict(info.attributes[n]) for n in self.names},
+                "sort_keys": list(self.sorted_by or [])}
+        return out
 
     def _choose_vectors(self, info, fmt: str) -> None:
         chosen = self.values["vectors"]

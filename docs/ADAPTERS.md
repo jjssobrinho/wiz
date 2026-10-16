@@ -208,6 +208,9 @@ sfradon adj=n parab=y x0=3000                                        # back to o
   rebuild gathers), or, for a transformed stream read from disk, from
   `geometry=<dataset in the original domain>`, by gather key. A gather missing from
   the geometry, or with another trace count than the forward saw, fails the run.
+  `geometry=` may also name a dataset that an `out` earlier in the same flow
+  writes: it exists only when the flow ends, so validation uses what that `out`
+  writes and the run uses the forward's stash.
 * **Descriptor.**
 
   ```yaml
