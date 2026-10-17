@@ -19,8 +19,16 @@ def events(nx=NX, nt=NT, dips=(0.0, 1.5, -2.5), times=(200.0, 500.0, 800.0), f=2
     return out
 
 
-def snr(clean, x):
-    return 10 * np.log10((clean ** 2).sum() / ((x - clean) ** 2).sum())
+def snr(clean, est):
+    """10*log10(||clean||^2 / ||clean - est||^2), dB (the one SNR definition the
+    tests share)."""
+    clean, est = np.asarray(clean, np.float64), np.asarray(est, np.float64)
+    return 10 * np.log10((clean ** 2).sum() / ((clean - est) ** 2).sum())
+
+
+def test_snr_definition():
+    clean = np.ones((2, 5))
+    assert snr(clean, clean * 0.9) == pytest.approx(20.0)      # error 10% -> 20 dB
 
 
 # ----------------------------------------------------------------------------
@@ -169,3 +177,85 @@ def test_drr_removes_more_noise_than_mssa():
     assert mssa > snr(clean, noisy) + 2
     assert drr[3] > mssa + 3
     assert drr[2] > drr[3] > drr[8] > mssa
+
+
+# ----------------------------------------------------------------------------
+# the kernel's contract and the cases the design names
+# ----------------------------------------------------------------------------
+KW = dict(nt_win=64, nt_over=16, nx_win=20, nx_over=6)
+
+
+def test_float32_in_same_shape_float32_out():
+    data = np.random.default_rng(10).standard_normal((33, 150)).astype(np.float32)
+    out = fxrank.fx_rank_reduce(data, DT, 2, **KW)
+    assert out.shape == data.shape and out.dtype == np.float32
+    with pytest.raises(ValueError, match="expected a 2-D panel"):
+        fxrank.fx_rank_reduce(data[0], DT, 2)
+
+
+def test_single_noise_free_linear_event_rank_1_passes():
+    """One event dipping a whole sample per trace is exactly one plane wave per
+    frequency (rank 1), here over several spatial windows and one time window
+    (an event cut by a time window edge is not a plane wave in that window)."""
+    clean = events(dips=(DT,), times=(300.0,)).astype(np.float32)
+    out = fxrank.fx_rank_reduce(clean, DT, 1, nt_win=NT, nt_over=0, nx_win=20, nx_over=6)
+    np.testing.assert_allclose(out, clean, rtol=0, atol=1e-6 * np.abs(clean).max())
+
+
+@pytest.mark.parametrize("damping", [None, 3.0])
+def test_rank_at_least_the_hankel_size_is_the_identity(damping):
+    """M = 20 traces per window: a 11 x 10 Hankel matrix, rank 10 keeps everything."""
+    data = np.random.default_rng(11).standard_normal((53, 200)).astype(np.float32)
+    for rank in (10, 25):
+        out = fxrank.fx_rank_reduce(data, DT, rank, damping, **KW)
+        np.testing.assert_allclose(out, data, rtol=0, atol=1e-5)
+
+
+def test_merged_weights_sum_to_one_in_time_and_space():
+    """The 2-D merge normalizer is the product of the two 1-D sums, so every
+    sample of the panel, edges and corners included, gets total weight 1."""
+    ntr, nt = 53, 301
+    tw = fxrank.windows(nt, 40, 12, TAPER_SHAPES["blackman"])
+    xw = fxrank.windows(ntr, 11, 4, TAPER_SHAPES["blackman"])
+    norm = np.outer(fxrank.weight_sum(ntr, xw), fxrank.weight_sum(nt, tw))
+    total = np.zeros((ntr, nt))
+    for xs, b in xw:
+        for ts, a in tw:
+            total[xs:xs + len(b), ts:ts + len(a)] += np.outer(b, a) / norm[xs:xs + len(b),
+                                                                          ts:ts + len(a)]
+    np.testing.assert_allclose(total, 1.0, rtol=0, atol=1e-12)
+    assert total[0, 0] == pytest.approx(1) and total[-1, -1] == pytest.approx(1)
+
+
+def test_gather_narrower_than_xwin_is_one_spatial_window():
+    data = (events(nx=15) + 0.1 * np.random.default_rng(12).standard_normal((15, NT)))
+    data = data.astype(np.float32)
+    out = fxrank.fx_rank_reduce(data, DT, 3, nt_win=NT, nt_over=0, nx_win=40, nx_over=10)
+    np.testing.assert_allclose(out, fxrank.fx_window(data.astype(np.float64), DT, 3),
+                               rtol=0, atol=1e-6)
+    assert not np.allclose(out, data)
+
+
+def test_single_trace_is_unchanged():
+    data = np.random.default_rng(13).standard_normal((1, NT)).astype(np.float32)
+    np.testing.assert_allclose(fxrank.fx_rank_reduce(data, DT, 1, **KW), data, atol=1e-6)
+
+
+def test_all_zero_panel_stays_zero():
+    out = fxrank.fx_rank_reduce(np.zeros((30, NT), np.float32), DT, 3, 2.0, **KW)
+    assert not out.any() and out.dtype == np.float32
+
+
+def test_band_limits_what_is_removed():
+    """One time window: the removed part has no energy outside [fmin, fmax], and
+    noise inside the band is reduced."""
+    clean = events()
+    noisy = (clean + 0.1 * np.random.default_rng(14).standard_normal(clean.shape))
+    noisy = noisy.astype(np.float32)
+    out = fxrank.fx_rank_reduce(noisy, DT, 3, None, 10.0, 60.0, nt_win=NT, nt_over=0,
+                                nx_win=24, nx_over=8)
+    spec = np.abs(np.fft.rfft((noisy - out).astype(np.float64), axis=1))
+    freqs = np.fft.rfftfreq(NT, DT / 1000)
+    outside = (freqs < 10) | (freqs > 60)
+    assert spec[:, outside].max() < 1e-5 * spec[:, ~outside].max()
+    assert snr(clean, out) > snr(clean, noisy)

@@ -165,6 +165,8 @@ def fx_rank_reduce(data: np.ndarray, dt: float, rank: int, damping: float | None
     identity to check the merge). Dead traces stay zero.
     """
     data = np.asarray(data)
+    if data.ndim != 2:
+        raise ValueError(f"expected a 2-D panel (ntr, nt), got shape {data.shape}")
     ntr, nt = data.shape
     if op is None:
         def op(block):
