@@ -6,6 +6,15 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
 ## Unreleased
 
 ### Modules
+- `rankreduce`: random-noise attenuation by f-x rank reduction per gather.
+  `method=mssa` truncates the SVD of each frequency slice's Hankel matrix to
+  `rank` (Oropeza & Sacchi 2011, one spatial axis); `method=drr` also damps the
+  kept singular values with `damping=` K (Huang et al. 2016). Band `fmin`/`fmax`
+  (others pass unchanged), windows `twin`/`tover` (ms) by `xwin`/`xover`
+  (traces) merged with `taper=` weights that add up to one; `out=` (default:
+  overwrite `vector`), `noise=` (the removed part), `workers=` (threads; same
+  output). Gathers with fewer than 2*rank+1 traces pass unchanged, dead traces
+  stay zero. Kernel in `wiz.fxrank` (numpy only).
 - `stack`: one trace per gather with SU sustack's samples (`normpow`, checked
   against sustack) on every vector, keeping every attribute: constant ones exactly,
   varying ones reduced (`mean` for floats, `first` for integers, or

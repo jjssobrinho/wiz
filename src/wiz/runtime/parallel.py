@@ -1,7 +1,8 @@
-"""Ordered parallel work for modules that run external programs per gather.
+"""Ordered parallel work for modules that process gathers independently.
 
-The work happens in other processes (sfradon, suradon, ...), so threads are
-enough: they mostly wait on pipes. A module prepares each gather in the main
+The work happens in other processes (sfradon, suradon, ...) or in numpy code
+that releases the GIL (rankreduce's batched SVDs), so threads are enough. A
+module prepares each gather in the main
 thread (payloads, command lines, checks that may fail early), hands the slow
 part to OrderedWorkers, and finishes the results in the main thread, in input
 order, so outputs and log lines are the same as with one worker.

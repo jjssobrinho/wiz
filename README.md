@@ -425,6 +425,32 @@ radon_demult type=parabolic x0=3000 qmin=-100 qmax=500 nq=121 cut=60 taper=20 ou
 radon_demult type=linear pmin=-0.5 pmax=0.5 np=101 cut=0.1 keep=primaries out=PRIM_RT
 ```
 
+### `rankreduce`
+
+Random-noise attenuation by f-x rank reduction per gather: truncated SVD of each frequency slice's Hankel matrix (mssa), or damped (drr), in overlapping windows. (trace behavior `1:1`; requires gathers)
+
+| parameter | type | default | description |
+|-----------|------|---------|-------------|
+| `method` | str | `mssa` | mssa: truncated SVD (Oropeza & Sacchi 2011); drr: the kept singular values damped as well (Huang et al. 2016), removing the residual noise mssa leaves (one of `mssa`, `drr`) |
+| `rank` **required** | int |  | singular values kept: about the number of linear events in a window |
+| `damping` | float |  | damping factor K (drr; required): s_i * (1 - (s_rank+1 / s_i)^K); smaller damps more, large gives mssa |
+| `fmin` | float | `0.0` | lowest frequency processed; frequencies outside fmin..fmax pass unchanged |
+| `fmax` | float |  | highest frequency processed (default: Nyquist) (`none` allowed) |
+| `twin` | float | `500.0` | time window length (whole samples) |
+| `tover` | float | `100.0` | time window overlap |
+| `xwin` | int | `40` | spatial window length in traces (at least 2*rank+1) |
+| `xover` | int | `10` | spatial window overlap in traces |
+| `taper` | str | `cosine` | ramp across window overlaps; the merged weights add up to one (one of `cosine`, `linear`, `sine`, `blackman`) |
+| `vector` | vector | `TRACE` | the vector to denoise |
+| `out` | str |  | vector receiving the result (default: overwrite vector) (`none` allowed) |
+| `noise` | str |  | also output the removed part (vector - out) as this new vector |
+| `workers` | int | `1` | gathers processed at once (threads); the results and the log are the same as with 1 |
+
+```
+rankreduce method=mssa rank=3 fmax=80 noise=NOISE
+rankreduce method=drr rank=3 damping=4 twin=400 tover=80 xwin=30 xover=8 out=DRR
+```
+
 ### `shift`
 
 Shift the samples in time (later if positive); zeros fill in, nothing wraps. (trace behavior `1:1`)

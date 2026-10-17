@@ -77,6 +77,8 @@ name.wiz/
 * `sorting.py`: stable sort permutations, gather runs, and ordered reads that touch the file
   in ascending order.
 * `formatting.py`: number formatting for listings.
+* `fxrank.py`: the f-x rank-reduction kernel (Hankel matrices, truncated or damped SVD,
+  windows whose weights add up to one), numpy only.
 
 ---
 
@@ -90,7 +92,7 @@ name.wiz/
 | `planner.py` | Rewrite rules (`@planner_rule`) that turn the user's module list into the steps that run. Example: `in` directly followed by a full `sort` becomes a `Fused` step that reads in sorted order |
 | `effects.py` | Effects applied around every module: the universal `drop=VEC,...` parameter and origin tracking (who created each attribute or vector) |
 | `errors.py` | `ParamError`, `JobError`/`JobWarning` located at file:line:col (`Span`, `Origin`, `RawValue`) |
-| `parallel.py` | `OrderedWorkers`: a thread pool that returns results in input order, for modules that run external programs per gather |
+| `parallel.py` | `OrderedWorkers`: a thread pool that returns results in input order, for modules that run external programs or GIL-releasing numpy work per gather |
 | `plugins.py` | Loads built-in modules and plugins from the `wiz.modules` entry-point group |
 
 ### Module contract
@@ -139,6 +141,7 @@ class Scale(Module):
 | `stack` | `stack.py` | reducing: one trace per gather (after sustack). Every attribute is reduced, none dropped |
 | `timegate`, `shift` | `timeaxis.py` | set the trace length; move samples along the time axis |
 | `radon_demult` | `radon.py` | per gather, sfradon forward → mask → inverse |
+| `rankreduce` | `rankreduce.py` | per gather, f-x rank reduction (mssa: truncated SVD; drr: damped) in tapered windows; kernel in `wiz/fxrank.py` (numpy only) |
 
 ### External programs, or "adapters" (`src/wiz/adapters/`, docs in `docs/ADAPTERS.md`)
 
@@ -214,7 +217,7 @@ out     file=demult.wiz
 ```
 src/wiz/
   __init__.py      public API: open, Dataset, DatasetWriter, su2wiz, wiz2su, upgrade, WizError
-  dataset.py su.py expr.py select.py sorting.py formatting.py job.py cli.py
+  dataset.py su.py expr.py select.py sorting.py formatting.py fxrank.py job.py cli.py
   runtime/         gather, module, flow, planner, effects, errors, parallel, plugins
   modules/         built-in modules
   adapters/        descriptor, module, pipe, sutrace, rsf, transform, draft + su/*.yaml rsf/*.yaml
