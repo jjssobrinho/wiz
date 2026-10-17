@@ -1,4 +1,7 @@
 """rankreduce: f-x rank reduction per gather (kernel tests in test_fxrank.py)."""
+import shutil
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -415,3 +418,31 @@ def test_valid_job_accepted_by_dry_run_and_language_server(shuffled, capsys):
     assert "4 steps, valid" in capsys.readouterr().out
     assert analysis.diagnostics(job.read_text(), str(job), {}) == []
     assert main(["lsp", "--check"]) == 0        # the server the editors start can run
+
+
+# ----------------------------------------------------------------------------
+# examples/rankreduce_qc.job (on real data in test_examples.py)
+# ----------------------------------------------------------------------------
+QC_EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "rankreduce_qc.job"
+
+
+def test_qc_example_dry_run_language_server_and_run(shuffled, monkeypatch, capsys):
+    from wiz.cli import main
+    from wiz.lsp import analysis
+    env = {"WIZ_TEST_SU": str(shuffled / "raw.wiz"), "TMP": str(shuffled)}
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    job = shuffled / QC_EXAMPLE.name         # a copy, so the log lands in tmp_path
+    shutil.copy(QC_EXAMPLE, job)
+    assert main(["run", "--dry-run", str(job)]) == 0
+    assert "6 steps, valid" in capsys.readouterr().out
+    assert analysis.diagnostics(job.read_text(), str(job), env) == []
+    assert main(["lsp", "--check"]) == 0
+
+    assert main(["run", str(job)]) == 0
+    out = wiz.open(shuffled / "rankreduce_qc.wiz")
+    assert set(out.vectors()) == {"TRACE", "NOISE"}
+    rms_trace, rms_noise = (np.asarray(out.header(n)) for n in ("rms_trace", "rms_noise"))
+    assert np.all(rms_noise > 0) and np.all(rms_noise < rms_trace)
+    for name in ("rms_trace", "rms_noise"):
+        assert (shuffled / f"{name}.csv").exists()

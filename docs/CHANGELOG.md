@@ -14,7 +14,16 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
   (traces) merged with `taper=` weights that add up to one; `out=` (default:
   overwrite `vector`), `noise=` (the removed part), `workers=` (threads; same
   output). Gathers with fewer than 2*rank+1 traces pass unchanged, dead traces
-  stay zero. Kernel in `wiz.fxrank` (numpy only).
+  stay zero. Kernel in `wiz.fxrank` (numpy only). References: Oropeza, V., and
+  M. Sacchi, 2011, Simultaneous seismic data denoising and reconstruction via
+  multichannel singular spectrum analysis: Geophysics, 76(3), V25-V32; Huang,
+  W., R. Wang, Y. Chen, H. Li, and S. Gan, 2016, Damped multichannel singular
+  spectrum analysis for 3D random noise attenuation: Geophysics, 81(4),
+  V261-V270. Defaults `method=drr rank=3 damping=4 twin=500 tover=100 xwin=30
+  xover=10`, checked on one controlled synthetic only
+  (`tools/tune_rankreduce.py`; README, *Random noise*); each parameter's help
+  says how to adjust it. Example: `examples/rankreduce_qc.job` (`noise=` and
+  `qcamp` on TRACE and NOISE).
 - `stack`: one trace per gather with SU sustack's samples (`normpow`, checked
   against sustack) on every vector, keeping every attribute: constant ones exactly,
   varying ones reduced (`mean` for floats, `first` for integers, or

@@ -2,11 +2,21 @@
 
 The numerical kernel is wiz.fxrank (numpy only): each window of a gather goes to
 the frequency domain, each frequency slice in [fmin, fmax] is rank-reduced
-through its Hankel matrix (method=mssa: truncated SVD, Oropeza & Sacchi 2011;
-method=drr: damped truncated SVD, Huang et al. 2016), and the windows are merged
-with tapers whose weights add up to one. Traces are taken in gather order as
-equally spaced. Gathers with fewer than 2*rank+1 traces pass unchanged; dead
-traces stay zero.
+through its Hankel matrix (method=mssa: truncated SVD; method=drr: damped
+truncated SVD), and the windows are merged with tapers whose weights add up to
+one. Traces are taken in gather order as equally spaced. Gathers with fewer than
+2*rank+1 traces pass unchanged; dead traces stay zero.
+
+The defaults were checked on one controlled dataset (README, *Random noise:
+rankreduce*); they are a starting point, not a tuning.
+
+References:
+    Oropeza, V., and M. Sacchi, 2011, Simultaneous seismic data denoising and
+    reconstruction via multichannel singular spectrum analysis: Geophysics,
+    76(3), V25-V32.
+    Huang, W., R. Wang, Y. Chen, H. Li, and S. Gan, 2016, Damped multichannel
+    singular spectrum analysis for 3D random noise attenuation: Geophysics,
+    81(4), V261-V270.
 """
 from __future__ import annotations
 
@@ -35,33 +45,47 @@ class RankReduce(Module):
         Param("method", "str", default="drr", choices=("mssa", "drr"),
               help="mssa: truncated SVD (Oropeza & Sacchi 2011); drr: the kept singular "
                    "values damped as well (Huang et al. 2016), removing the residual "
-                   "noise mssa leaves"),
+                   "noise mssa leaves; try mssa when drr removes too much signal"),
         Param("rank", "int", default=3,
-              help="singular values kept: about the number of linear events in a window"),
+              help="singular values kept: roughly the number of distinct local dips per "
+                   "window; raise it if signal leaks into noise=, lower it if noise remains"),
         Param("damping", "float", default=4.0,
               help="damping factor K (drr only): s_i * (1 - (s_rank+1 / s_i)^K); "
-                   "smaller damps more, large gives mssa"),
+                   "smaller damps more, large gives mssa; lower it if noise remains, "
+                   "raise it if signal leaks into noise="),
         Param("fmin", "float", default=0.0, units="Hz",
               help="lowest frequency processed; frequencies outside fmin..fmax pass "
-                   "unchanged"),
+                   "unchanged; raise it to keep low-frequency signal out of the "
+                   "reduction"),
         Param("fmax", "float", allow_none=True, units="Hz",
-              help="highest frequency processed (default: Nyquist)"),
+              help="highest frequency processed (default: Nyquist); set it near the top "
+                   "of the signal band to save time above it"),
         Param("twin", "float", default=500.0, units="ms",
-              help="time window length (rounded to whole samples)"),
-        Param("tover", "float", default=100.0, units="ms", help="time window overlap"),
+              help="time window length (rounded to whole samples); shorten it where "
+                   "events curve, so they look linear within a window"),
+        Param("tover", "float", default=100.0, units="ms",
+              help="time window overlap; raise it (up to half of twin) if window "
+                   "edges show"),
         Param("xwin", "int", default=30, units="traces",
-              help="spatial window length (at least 2*rank+1)"),
-        Param("xover", "int", default=10, units="traces", help="spatial window overlap"),
+              help="spatial window length (at least 2*rank+1); narrow it where dips "
+                   "change across the gather, widen it with rank"),
+        Param("xover", "int", default=10, units="traces",
+              help="spatial window overlap; raise it (up to half of xwin) if window "
+                   "edges show"),
         Param("taper", "str", default="cosine", choices=tuple(TAPER_SHAPES),
-              help="ramp across window overlaps; the merged weights add up to one"),
-        Param("vector", "vector", default="TRACE", help="the vector to denoise"),
+              help="ramp across window overlaps; the merged weights add up to one; "
+                   "rarely needs changing"),
+        Param("vector", "vector", default="TRACE",
+              help="the vector to denoise; any vector of the stream, e.g. a model"),
         Param("out", "str", allow_none=True,
-              help="vector receiving the result (default: overwrite vector)"),
+              help="vector receiving the result (default: overwrite vector); set it to "
+                   "keep the input for comparison"),
         Param("noise", "str", help="also output the removed part (vector - out) as this "
-                                   "new vector"),
+                                   "new vector; check it for signal (coherent events) "
+                                   "when adjusting rank and damping"),
         Param("workers", "int", default=1,
               help="gathers processed at once (threads); the results and the log are "
-                   "the same as with 1"),
+                   "the same as with 1; about the number of free cores"),
     )
 
     def __init__(self, *args, **kwargs):

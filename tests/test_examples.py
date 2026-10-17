@@ -1,6 +1,7 @@
 """The example jobs on real data.
 
-examples/marmousi_qc.job runs when WIZ_TEST_SU points to an SU file;
+examples/marmousi_qc.job and examples/rankreduce_qc.job run when WIZ_TEST_SU
+points to an SU file;
 examples/demultiple.job also needs SRME_TEST_PRED (the SRME prediction of those
 shots), the srme plugin, Madagascar and SU, and is opened in SeisVis when its
 Python is found (SEISVIS_PYTHON).
@@ -97,6 +98,39 @@ def test_marmousi_qc_example(tmp_path, monkeypatch, capsys):
     for name in ("fldr", "tracf", "offset"):
         np.testing.assert_array_equal(su["hdr"][name], out.header(name))
     assert not set(out.attributes()) - SU_KEYS - {"wb_twt", "rms_wb"}
+
+
+# ----------------------------------------------------------------------------
+# examples/rankreduce_qc.job: rankreduce with noise=, qcamp on TRACE and NOISE
+# ----------------------------------------------------------------------------
+RANKREDUCE_QC = EXAMPLE.parent / "rankreduce_qc.job"
+
+
+@pytest.mark.skipif(not REAL_SU, reason="set WIZ_TEST_SU to an SU file")
+def test_rankreduce_qc_example(tmp_path, monkeypatch):
+    monkeypatch.setenv("TMP", str(tmp_path))
+    job = tmp_path / RANKREDUCE_QC.name     # a copy, so the log lands in tmp_path
+    shutil.copy(RANKREDUCE_QC, job)
+    assert main(["run", "--dry-run", str(job)]) == 0
+    assert main(["run", str(job)]) == 0
+
+    tr, _, _ = open_su(REAL_SU)
+    nshots = len(np.unique(np.asarray(tr["hdr"]["fldr"])))
+    rows = summary_rows((tmp_path / "rankreduce_qc.log").read_text())
+    assert [r[1] for r in rows] == ["in+sort", "rankreduce", "qcamp", "qcamp", "out"]
+    for row in rows[1:]:
+        assert row[2:] == (nshots, nshots, len(tr), len(tr)), row          # 1:1
+    out = wiz.open(tmp_path / "rankreduce_qc.wiz")
+    assert out.ntr == len(tr) and out.sorted_by == ["fldr", "offset"]
+    assert set(out.vectors()) == {"TRACE", "NOISE"}
+    noise = np.asarray(out.vector("NOISE"))
+    assert np.all(np.isfinite(noise)) and np.any(noise != 0)
+    rms_trace, rms_noise = (np.asarray(out.header(n)) for n in ("rms_trace", "rms_noise"))
+    assert np.all(np.isfinite(rms_trace)) and np.all(np.isfinite(rms_noise))
+    assert (rms_noise.astype(np.float64) ** 2).sum() < (rms_trace.astype(np.float64) ** 2).sum()
+    for name in ("rms_trace", "rms_noise"):
+        summary = list(csv.reader((tmp_path / f"{name}.csv").open()))
+        assert len(summary) == 1 + nshots
 
 
 # ----------------------------------------------------------------------------

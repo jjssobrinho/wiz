@@ -431,20 +431,20 @@ Random-noise attenuation by f-x rank reduction per gather: truncated SVD of each
 
 | parameter | type | default | description |
 |-----------|------|---------|-------------|
-| `method` | str | `drr` | mssa: truncated SVD (Oropeza & Sacchi 2011); drr: the kept singular values damped as well (Huang et al. 2016), removing the residual noise mssa leaves (one of `mssa`, `drr`) |
-| `rank` | int | `3` | singular values kept: about the number of linear events in a window |
-| `damping` | float | `4.0` | damping factor K (drr only): s_i * (1 - (s_rank+1 / s_i)^K); smaller damps more, large gives mssa |
-| `fmin` | float | `0.0` | lowest frequency processed; frequencies outside fmin..fmax pass unchanged |
-| `fmax` | float |  | highest frequency processed (default: Nyquist) (`none` allowed) |
-| `twin` | float | `500.0` | time window length (rounded to whole samples) |
-| `tover` | float | `100.0` | time window overlap |
-| `xwin` | int | `30` | spatial window length (at least 2*rank+1) |
-| `xover` | int | `10` | spatial window overlap |
-| `taper` | str | `cosine` | ramp across window overlaps; the merged weights add up to one (one of `cosine`, `linear`, `sine`, `blackman`) |
-| `vector` | vector | `TRACE` | the vector to denoise |
-| `out` | str |  | vector receiving the result (default: overwrite vector) (`none` allowed) |
-| `noise` | str |  | also output the removed part (vector - out) as this new vector |
-| `workers` | int | `1` | gathers processed at once (threads); the results and the log are the same as with 1 |
+| `method` | str | `drr` | mssa: truncated SVD (Oropeza & Sacchi 2011); drr: the kept singular values damped as well (Huang et al. 2016), removing the residual noise mssa leaves; try mssa when drr removes too much signal (one of `mssa`, `drr`) |
+| `rank` | int | `3` | singular values kept: roughly the number of distinct local dips per window; raise it if signal leaks into noise=, lower it if noise remains |
+| `damping` | float | `4.0` | damping factor K (drr only): s_i * (1 - (s_rank+1 / s_i)^K); smaller damps more, large gives mssa; lower it if noise remains, raise it if signal leaks into noise= |
+| `fmin` | float | `0.0` | lowest frequency processed; frequencies outside fmin..fmax pass unchanged; raise it to keep low-frequency signal out of the reduction |
+| `fmax` | float |  | highest frequency processed (default: Nyquist); set it near the top of the signal band to save time above it (`none` allowed) |
+| `twin` | float | `500.0` | time window length (rounded to whole samples); shorten it where events curve, so they look linear within a window |
+| `tover` | float | `100.0` | time window overlap; raise it (up to half of twin) if window edges show |
+| `xwin` | int | `30` | spatial window length (at least 2*rank+1); narrow it where dips change across the gather, widen it with rank |
+| `xover` | int | `10` | spatial window overlap; raise it (up to half of xwin) if window edges show |
+| `taper` | str | `cosine` | ramp across window overlaps; the merged weights add up to one; rarely needs changing (one of `cosine`, `linear`, `sine`, `blackman`) |
+| `vector` | vector | `TRACE` | the vector to denoise; any vector of the stream, e.g. a model |
+| `out` | str |  | vector receiving the result (default: overwrite vector); set it to keep the input for comparison (`none` allowed) |
+| `noise` | str |  | also output the removed part (vector - out) as this new vector; check it for signal (coherent events) when adjusting rank and damping |
+| `workers` | int | `1` | gathers processed at once (threads); the results and the log are the same as with 1; about the number of free cores |
 
 ```
 rankreduce method=mssa rank=3 fmax=80 noise=NOISE
@@ -660,6 +660,35 @@ the last time + L/2, in `ac_lag0`); `timegate` at the original end takes it away
 
 Unlike a transform's `tpad=`, which moves `t0`, these keep `t0`: the times of the
 samples are the same, the data sits elsewhere on them.
+
+### Random noise: `rankreduce`
+
+`rankreduce` attenuates random noise per gather by f-x rank reduction: in each
+window of `twin` ms by `xwin` traces, every frequency slice is replaced by a
+low-rank approximation of its Hankel matrix (`method=mssa`, Oropeza & Sacchi
+2011), with the kept singular values damped as well by default (`method=drr`,
+Huang et al. 2016). It needs gathers whose events are locally linear, so sort
+first; `noise=NOISE` keeps what was removed, the first thing to look at:
+
+```
+sort        keys=fldr,offset
+rankreduce  noise=NOISE
+qcamp       from=500 to=3000 out=rms_noise vector=NOISE
+```
+
+[`examples/rankreduce_qc.job`](examples/rankreduce_qc.job) is the full flow.
+Coherent events in `NOISE` mean signal is being removed: raise `rank` (or
+`damping`), or shorten `twin`/`xwin` where events curve. Noise left in the
+output: lower `damping`, or `rank`.
+
+The defaults (`method=drr rank=3 damping=4 twin=500 tover=100 xwin=30
+xover=10`) were checked on one controlled dataset only: a Marmousi-style
+synthetic (240 shots x 114 channels, 876 samples at 4 ms) with added random
+noise and its noise-free reference, scored by SNR gain against that reference
+(`tools/tune_rankreduce.py`, report in `tools/tune_rankreduce_report.md`). There
+they gain about 6 dB on common-channel gathers and 3 dB on shot gathers; the
+noise was spiky, varied from shot to shot and sat mostly below 10 Hz. Take them
+as a starting point for other data, not as tuned values.
 
 ## Python
 

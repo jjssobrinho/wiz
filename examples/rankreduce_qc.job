@@ -1,0 +1,16 @@
+# Random-noise attenuation QC with rankreduce on shot gathers.
+#
+#   WIZ_TEST_SU=/data/marm.su TMP=/tmp/rr wiz run examples/rankreduce_qc.job
+#
+# Sorts into shot gathers by offset, attenuates random noise by f-x rank
+# reduction with the default parameters (drr) and keeps the removed part as
+# vector NOISE. qcamp measures the RMS amplitude of the denoised TRACE and of
+# NOISE in a window over the data: NOISE should be weak and show no coherent
+# events (if it does, raise rank= or damping=; see README, *Random noise*).
+
+in          file=$WIZ_TEST_SU
+sort        keys=fldr,offset
+rankreduce  noise=NOISE
+qcamp       from=500 to=3000 out=rms_trace summary=$TMP/rms_trace.csv
+qcamp       from=500 to=3000 out=rms_noise vector=NOISE summary=$TMP/rms_noise.csv
+out         file=$TMP/rankreduce_qc.wiz
