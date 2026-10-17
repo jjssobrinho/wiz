@@ -31,8 +31,6 @@ class RankReduce(Module):
         "rankreduce method=mssa rank=3 fmax=80 noise=NOISE",
         "rankreduce method=drr rank=3 damping=4 twin=400 tover=80 xwin=30 xover=8 out=DRR",
     )
-    # TODO-TUNE: placeholder defaults (method, rank, damping, twin, tover, xwin, xover),
-    # to be tuned on real data
     params = (
         Param("method", "str", default="drr", choices=("mssa", "drr"),
               help="mssa: truncated SVD (Oropeza & Sacchi 2011); drr: the kept singular "

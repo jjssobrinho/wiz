@@ -267,7 +267,7 @@ def test_after_a_vector_made_in_the_flow(ds):
 # ----------------------------------------------------------------------------
 # defaults and the descriptor
 # ----------------------------------------------------------------------------
-def test_placeholder_defaults_and_descriptor():
+def test_defaults_and_descriptor():
     d = {p["name"]: p for p in RankReduce.describe()["params"]}
     assert {k: d[k]["default"] for k in ("method", "rank", "damping", "twin", "tover",
                                          "xwin", "xover")} == \
