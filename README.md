@@ -431,15 +431,15 @@ Random-noise attenuation by f-x rank reduction per gather: truncated SVD of each
 
 | parameter | type | default | description |
 |-----------|------|---------|-------------|
-| `method` | str | `mssa` | mssa: truncated SVD (Oropeza & Sacchi 2011); drr: the kept singular values damped as well (Huang et al. 2016), removing the residual noise mssa leaves (one of `mssa`, `drr`) |
-| `rank` **required** | int |  | singular values kept: about the number of linear events in a window |
-| `damping` | float |  | damping factor K (drr; required): s_i * (1 - (s_rank+1 / s_i)^K); smaller damps more, large gives mssa |
+| `method` | str | `drr` | mssa: truncated SVD (Oropeza & Sacchi 2011); drr: the kept singular values damped as well (Huang et al. 2016), removing the residual noise mssa leaves (one of `mssa`, `drr`) |
+| `rank` | int | `3` | singular values kept: about the number of linear events in a window |
+| `damping` | float | `4.0` | damping factor K (drr only): s_i * (1 - (s_rank+1 / s_i)^K); smaller damps more, large gives mssa |
 | `fmin` | float | `0.0` | lowest frequency processed; frequencies outside fmin..fmax pass unchanged |
 | `fmax` | float |  | highest frequency processed (default: Nyquist) (`none` allowed) |
-| `twin` | float | `500.0` | time window length (whole samples) |
+| `twin` | float | `500.0` | time window length (rounded to whole samples) |
 | `tover` | float | `100.0` | time window overlap |
-| `xwin` | int | `40` | spatial window length in traces (at least 2*rank+1) |
-| `xover` | int | `10` | spatial window overlap in traces |
+| `xwin` | int | `30` | spatial window length (at least 2*rank+1) |
+| `xover` | int | `10` | spatial window overlap |
 | `taper` | str | `cosine` | ramp across window overlaps; the merged weights add up to one (one of `cosine`, `linear`, `sine`, `blackman`) |
 | `vector` | vector | `TRACE` | the vector to denoise |
 | `out` | str |  | vector receiving the result (default: overwrite vector) (`none` allowed) |

@@ -14,7 +14,7 @@ from test_fxrank import DT, NT, events
 from test_io import Capture
 
 SIZES = (48, 30, 5)             # the last gather is smaller than 2*rank+1
-PARAMS = dict(rank=3, twin=256, tover=64, xwin=24, xover=8)
+PARAMS = dict(method="mssa", rank=3, twin=256, tover=64, xwin=24, xover=8)
 
 
 def make(path, t0=0.0, delrt=None, dead=()):
@@ -176,7 +176,6 @@ def test_workers_same_output_and_log(tmp_path):
 @pytest.mark.parametrize("params, msg", [
     ({"rank": 0}, "parameter 'rank': must be >= 1"),
     ({"damping": 3}, "parameter 'damping': not used by method=mssa (it takes rank=)"),
-    ({"method": "drr"}, "method=drr needs damping="),
     ({"method": "drr", "damping": 0}, "parameter 'damping': must be > 0"),
     ({"fmin": -1}, "parameter 'fmin': must be >= 0"),
     ({"fmax": 300}, "parameter 'fmax': 300 Hz is above Nyquist (125 Hz for dt=4 ms)"),
@@ -263,3 +262,156 @@ def test_after_a_vector_made_in_the_flow(ds):
                  RankReduce(**PARAMS, vector="Y")])
     flow.validate(static=True)
     assert set(flow.infos[-1].vectors) == {"TRACE", "EXTRA", "Y"}
+
+
+# ----------------------------------------------------------------------------
+# defaults and the descriptor
+# ----------------------------------------------------------------------------
+def test_placeholder_defaults_and_descriptor():
+    d = {p["name"]: p for p in RankReduce.describe()["params"]}
+    assert {k: d[k]["default"] for k in ("method", "rank", "damping", "twin", "tover",
+                                         "xwin", "xover")} == \
+        {"method": "drr", "rank": 3, "damping": 4.0, "twin": 500.0, "tover": 100.0,
+         "xwin": 30, "xover": 10}
+    assert {k: d[k]["units"] for k in ("twin", "tover", "fmin", "fmax", "xwin", "xover")} == \
+        {"twin": "ms", "tover": "ms", "fmin": "Hz", "fmax": "Hz", "xwin": "traces",
+         "xover": "traces"}
+    assert d["fmax"]["allow_none"] and d["out"]["allow_none"]
+    assert all(p["help"] for p in d.values())
+    assert RankReduce.describe()["examples"]
+
+
+def test_damping_default_only_with_drr():
+    assert RankReduce().values["damping"] == 4.0
+    m = RankReduce(method="mssa")
+    assert m.values["damping"] is None and "damping" not in m.job_line()
+    assert "damping=4" in RankReduce().job_line()
+
+
+# ----------------------------------------------------------------------------
+# job files and the command line
+# ----------------------------------------------------------------------------
+NF, NPER = 3, 40                # fldr gathers of 40 traces
+
+
+@pytest.fixture
+def shuffled(tmp_path):
+    """Three fldr gathers of linear events + noise, written in random order (not
+    sorted), with integer and float attributes."""
+    rng = np.random.default_rng(2)
+    data = np.concatenate([events(nx=NPER) + 0.1 * rng.standard_normal((NPER, NT))
+                           for _ in range(NF)]).astype(np.float32)
+    fldr = np.repeat(np.arange(1, NF + 1), NPER).astype(np.int32)
+    offset = np.tile(np.arange(NPER) * 25.0, NF).astype(np.float32)
+    perm = rng.permutation(len(data))
+    with wiz.DatasetWriter(tmp_path / "raw.wiz", nt=NT, dt=DT, t0=0.0) as w:
+        w.define("offset", "f32", units="m")
+        w.define("sx", "f64", units="m")
+        w.append(data[perm], {"fldr": fldr[perm], "offset": offset[perm],
+                              "sx": (fldr[perm] * 1000.5).astype(np.float64)})
+    return tmp_path
+
+
+def write_job(dirpath, name, middle):
+    """in -> sort keys=fldr,offset -> middle -> out; rankreduce is on line 3."""
+    job = dirpath / name
+    job.write_text(f"in file=raw.wiz\nsort keys=fldr,offset\n{middle}"
+                   f"out file={name[:-4]}.wiz\n")
+    return job
+
+
+def test_job_runs_headers_unchanged_noise_exact(shuffled):
+    from wiz.cli import main
+    assert main(["run", str(write_job(shuffled, "ref.job", ""))]) == 0
+    assert main(["run", str(write_job(shuffled, "rr.job", "rankreduce noise=NOISE\n"))]) == 0
+    ref, out = wiz.open(shuffled / "ref.wiz"), wiz.open(shuffled / "rr.wiz")
+    attrs = ref.attributes(hidden=True)
+    assert "wiz_id" in attrs and set(out.attributes(hidden=True)) == set(attrs)
+    for name in attrs:                                  # wiz_id order and every attribute
+        np.testing.assert_array_equal(out.header(name), ref.header(name))
+    assert set(out.vectors()) == {"TRACE", "NOISE"}
+    trace = out.vector("TRACE")
+    assert not np.array_equal(trace, ref.vector("TRACE"))
+    np.testing.assert_array_equal(out.vector("NOISE"), ref.vector("TRACE") - trace)
+    step = next(ln for ln in out.meta["history"][-1]["flow"] if ln.startswith("rankreduce"))
+    assert step.startswith("rankreduce method=drr rank=3 damping=4.0 ")
+
+
+def test_job_out_writes_a_new_vector(shuffled):
+    from wiz.cli import main
+    assert main(["run", str(write_job(shuffled, "ref.job", ""))]) == 0
+    assert main(["run", str(write_job(shuffled, "o.job", "rankreduce out=DEN\n"))]) == 0
+    ref, out = wiz.open(shuffled / "ref.wiz"), wiz.open(shuffled / "o.wiz")
+    assert set(out.vectors()) == {"TRACE", "DEN"}
+    np.testing.assert_array_equal(out.vector("TRACE"), ref.vector("TRACE"))
+    assert not np.array_equal(out.vector("DEN"), ref.vector("TRACE"))
+
+
+def test_unsorted_stream_refused_with_location(shuffled, capsys):
+    from wiz.cli import main
+    from wiz.job import load_job
+    from wiz.runtime.errors import JobError
+    job = shuffled / "u.job"
+    job.write_text("in file=raw.wiz\nrankreduce\nout file=u_out.wiz\n")
+    with pytest.raises(JobError) as e:
+        load_job(job).validate(static=True)
+    assert str(e.value).startswith(f"{job}:2:1: rankreduce: requires gathers")
+    assert main(["run", "--dry-run", str(job)]) == 1
+    assert f"{job}:2:1: rankreduce: requires gathers" in capsys.readouterr().err
+    assert not (shuffled / "u_out.wiz").exists()
+
+
+STATIC_CASES = [
+    ("rankreduce fmax=300", "fmax",
+     "parameter 'fmax': 300 Hz is above Nyquist (125 Hz for dt=4 ms)"),
+    ("rankreduce rank=0", "rank", "parameter 'rank': must be >= 1"),
+    ("rankreduce method=mssa damping=4", "damping",
+     "parameter 'damping': not used by method=mssa (it takes rank=)"),
+    ("rankreduce xwin=10 xover=10", "xover", "parameter 'xover': must be smaller than xwin (10)"),
+]
+
+
+def _value_col(line, key):
+    return line.index(f" {key}=") + len(key) + 3        # 1-based column of the value
+
+
+@pytest.mark.parametrize("line, key, msg", STATIC_CASES)
+def test_dry_run_reports_static_errors(shuffled, capsys, line, key, msg):
+    from wiz.cli import main
+    job = write_job(shuffled, "e.job", line + "\n")
+    assert main(["run", "--dry-run", str(job)]) == 1
+    assert f"{job}:3:{_value_col(line, key)}: rankreduce: {msg}" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("line, key, msg", STATIC_CASES)
+def test_language_server_reports_static_errors(shuffled, line, key, msg, no_samples):
+    from wiz.lsp import analysis
+    job = shuffled / "e.job"
+    text = f"in file=raw.wiz\nsort keys=fldr,offset\n{line}\nout file=e.wiz\n"
+    diags = analysis.diagnostics(text, str(job), {})
+    assert [(d.line, d.col, d.message, d.severity) for d in diags] == \
+        [(3, _value_col(line, key), f"rankreduce: {msg}", "error")]
+
+
+def test_twin_longer_than_the_trace_is_a_warning_everywhere(shuffled, capsys):
+    from wiz.cli import main
+    from wiz.lsp import analysis
+    line = "rankreduce twin=2000"
+    msg = "twin=2000 is longer than the traces (1024 ms): one time window"
+    job = write_job(shuffled, "w.job", line + "\n")
+    assert main(["run", "--dry-run", str(job)]) == 0
+    assert f"warning: {job}:3:{_value_col(line, 'twin')}: rankreduce: {msg}" in \
+        capsys.readouterr().out
+    diags = analysis.diagnostics(job.read_text(), str(job), {})
+    assert [(d.line, d.severity) for d in diags if msg in d.message] == [(3, "warning")]
+
+
+def test_valid_job_accepted_by_dry_run_and_language_server(shuffled, capsys):
+    from wiz.cli import main
+    from wiz.lsp import analysis
+    job = write_job(shuffled, "ok.job", "rankreduce method=drr rank=3 damping=4 fmax=80 "
+                                        "noise=NOISE\n")
+    assert main(["run", "--dry-run", str(job)]) == 0
+    assert "4 steps, valid" in capsys.readouterr().out
+    assert analysis.diagnostics(job.read_text(), str(job), {}) == []
+    assert main(["lsp", "--check"]) == 0        # the server the editors start can run

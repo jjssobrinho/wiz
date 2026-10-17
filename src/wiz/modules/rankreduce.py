@@ -31,15 +31,17 @@ class RankReduce(Module):
         "rankreduce method=mssa rank=3 fmax=80 noise=NOISE",
         "rankreduce method=drr rank=3 damping=4 twin=400 tover=80 xwin=30 xover=8 out=DRR",
     )
+    # TODO-TUNE: placeholder defaults (method, rank, damping, twin, tover, xwin, xover),
+    # to be tuned on real data
     params = (
-        Param("method", "str", default="mssa", choices=("mssa", "drr"),
+        Param("method", "str", default="drr", choices=("mssa", "drr"),
               help="mssa: truncated SVD (Oropeza & Sacchi 2011); drr: the kept singular "
                    "values damped as well (Huang et al. 2016), removing the residual "
                    "noise mssa leaves"),
-        Param("rank", "int", required=True,
+        Param("rank", "int", default=3,
               help="singular values kept: about the number of linear events in a window"),
-        Param("damping", "float",
-              help="damping factor K (drr; required): s_i * (1 - (s_rank+1 / s_i)^K); "
+        Param("damping", "float", default=4.0,
+              help="damping factor K (drr only): s_i * (1 - (s_rank+1 / s_i)^K); "
                    "smaller damps more, large gives mssa"),
         Param("fmin", "float", default=0.0, units="Hz",
               help="lowest frequency processed; frequencies outside fmin..fmax pass "
@@ -47,11 +49,11 @@ class RankReduce(Module):
         Param("fmax", "float", allow_none=True, units="Hz",
               help="highest frequency processed (default: Nyquist)"),
         Param("twin", "float", default=500.0, units="ms",
-              help="time window length (whole samples)"),
+              help="time window length (rounded to whole samples)"),
         Param("tover", "float", default=100.0, units="ms", help="time window overlap"),
-        Param("xwin", "int", default=40,
-              help="spatial window length in traces (at least 2*rank+1)"),
-        Param("xover", "int", default=10, help="spatial window overlap in traces"),
+        Param("xwin", "int", default=30, units="traces",
+              help="spatial window length (at least 2*rank+1)"),
+        Param("xover", "int", default=10, units="traces", help="spatial window overlap"),
         Param("taper", "str", default="cosine", choices=tuple(TAPER_SHAPES),
               help="ramp across window overlaps; the merged weights add up to one"),
         Param("vector", "vector", default="TRACE", help="the vector to denoise"),
@@ -71,6 +73,13 @@ class RankReduce(Module):
         self.energy_in = self.energy_removed = 0.0
         self.shares: list[float] = []
 
+    def configure(self, action=None, /, *, base_dir=None, **values) -> None:
+        """As Module.configure; damping keeps its default only with method=drr, so an
+        explicit damping= with mssa is an error and job_line() leaves it out."""
+        super().configure(action, base_dir=base_dir, **values)
+        if self.values["method"] == "mssa" and values.get("damping") is None:
+            self.values["damping"] = None
+
     # -- validation -----------------------------------------------------------
     def _fail(self, param, msg, at_value=True):
         raise ParamError(self.name, param, f"parameter {param!r}: {msg}" if param else msg,
@@ -82,11 +91,8 @@ class RankReduce(Module):
             self._fail("rank", "must be >= 1")
         if v["method"] == "mssa" and v["damping"] is not None:
             self._fail("damping", "not used by method=mssa (it takes rank=)")
-        if v["method"] == "drr":
-            if v["damping"] is None:
-                self._fail(None, "method=drr needs damping=")
-            if v["damping"] <= 0:
-                self._fail("damping", "must be > 0")
+        if v["method"] == "drr" and v["damping"] <= 0:
+            self._fail("damping", "must be > 0")
 
     def _check_band(self, dt: float) -> None:
         v = self.values
