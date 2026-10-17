@@ -5,6 +5,14 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
 
 ## Unreleased
 
+### Dataset expiry
+- `out expire_days=N` tags a wiz dataset to expire N days after the run (an
+  `expires` key in its `wiz run` history entry; SPEC, *Expiry*); `wiz info` shows it.
+  `wiz expire DATASET --days N | --never` changes or removes the tag. `wiz clean
+  DIR...` lists the expired datasets below each directory with their size;
+  `--delete` removes them (symbolic links are not followed). Nothing is deleted
+  until `wiz clean --delete` runs (e.g. from cron). The format version is unchanged.
+
 ### Modules
 - `rankreduce`: random-noise attenuation by f-x rank reduction per gather.
   `method=mssa` truncates the SVD of each frequency slice's Hankel matrix to

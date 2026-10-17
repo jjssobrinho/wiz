@@ -108,11 +108,22 @@ wiz attr add marm.wiz name=wb_twt units=ms expr="1000*sqrt((2*450)**2 + offset**
 wiz attr add marm.wiz name=wb_pick units=ms file=wb.txt key=offset
 wiz attr rename marm.wiz from=wb_pick to=wb_file
 wiz attr delete marm.wiz names=wb_file
+
+# disk housekeeping: datasets tagged to expire (out expire_days=N, or wiz expire)
+wiz expire test.wiz --days 7            # expire 7 days from now; --never removes the tag
+wiz clean ~/work                        # list expired datasets below ~/work, with sizes
+wiz clean ~/work --delete               # ... and delete them
 ```
 
 `wiz list` and `wiz attr` take the same parameters as the `list` and `attributes`
 modules below (`wiz list` also takes `select=`). `wiz attr` edits columns in place,
 in chunks, and records a history entry.
+
+Nothing is deleted on its own: an expired dataset stays until `wiz clean --delete`
+runs. To make that automatic, run it from cron, e.g. every night at 3:00
+(`crontab -e`): `0 3 * * * /home/USER/.venvs/wiz/bin/wiz clean /data/work --delete`.
+`wiz clean` does not follow symbolic links and only deletes directories that are wiz
+datasets with an expiry in the past.
 
 ## Running jobs
 
@@ -368,11 +379,13 @@ Write the stream to a wiz dataset or an SU file; gathers pass through. (trace be
 | `overwrite` | bool | `true` | replace an existing output (false: refuse) |
 | `vectors` | vectors |  | vectors to write (wiz output; default: all) |
 | `vector` | vector |  | the one vector an SU output exports (default: TRACE) |
+| `expire_days` | float |  | tag the dataset to expire this many days after the run; `wiz clean DIR` deletes expired datasets (wiz output; default: never expires) |
 
 ```
 out file=result.wiz
 out file=model.su vector=MODEL
 out file=qc.wiz vectors=TRACE drop_attributes=wb_twt
+out file=scratch.wiz expire_days=7
 ```
 
 ### `qcamp`

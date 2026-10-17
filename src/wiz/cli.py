@@ -1,8 +1,9 @@
 """Command line entry point:  wiz info | upgrade | su2wiz | wiz2su | run | attr | list | modules |
-adapter | lsp"""
+expire | clean | adapter | lsp"""
 from __future__ import annotations
 
 import argparse
+import datetime as _dt
 import json
 import logging
 import os
@@ -16,6 +17,7 @@ from pathlib import Path
 import numpy as np
 
 from .dataset import Dataset, WizError, upgrade
+from .expiry import delete_dataset, disk_usage, expires, find_expired, set_expiry
 from .runtime import JobError, get_module, list_modules, load_modules, module_source
 from .su import su2wiz, wiz2su
 
@@ -30,6 +32,9 @@ def _info(args) -> None:
     print(f"  sorted_by {ds.sorted_by}")
     fmt = ds.format + ("  (read-only; run `wiz upgrade` to migrate)" if ds.format == "0.1" else "")
     print(f"  format    {fmt}")
+    when = expires(ds.meta)
+    if when is not None:
+        print(f"  expires   {_when(when)}")
     vecs = ds.vectors()
     print(f"  vectors ({len(vecs)}):")
     vw = max(len(n) for n in vecs)
@@ -48,6 +53,48 @@ def _info(args) -> None:
         rng = f"{np.min(col):g} .. {np.max(col):g}" if ds.ntr else "-"
         units = spec.get("units", "")
         print(f"    {name:<{w}}  {spec['type']}  {units:<3}  {rng}")
+
+
+def _when(when: _dt.datetime) -> str:
+    """An expiry time and how far away it is, in days."""
+    days = (when - _dt.datetime.now()).total_seconds() / 86400
+    rel = f"in {days:.1f} days" if days >= 0 else f"expired {-days:.1f} days ago"
+    return f"{when.isoformat(sep=' ')}  ({rel})"
+
+
+def _size(nbytes: int) -> str:
+    for unit in ("B", "KB", "MB", "GB"):
+        if nbytes < 1024:
+            return f"{nbytes:.0f} {unit}" if unit == "B" else f"{nbytes:.1f} {unit}"
+        nbytes /= 1024
+    return f"{nbytes:.1f} TB"
+
+
+def _expire(args) -> None:
+    if (args.days is None) == (not args.never):
+        raise WizError("give either --days N or --never")
+    when = set_expiry(args.dataset, None if args.never else args.days)
+    print(f"{args.dataset}: " + ("never expires" if when is None else f"expires {_when(when)}"))
+
+
+def _clean(args) -> None:
+    found = find_expired(args.dirs)
+    if not found:
+        print("no expired datasets")
+        return
+    total = 0
+    for path, when in found:
+        size = disk_usage(path)
+        total += size
+        if args.delete:
+            delete_dataset(path)
+        print(f"{'deleted ' if args.delete else ''}{path}  {_size(size)}  "
+              f"expired {when.isoformat(sep=' ')}")
+    if args.delete:
+        print(f"{len(found)} dataset(s) deleted, {_size(total)} freed")
+    else:
+        print(f"{len(found)} expired dataset(s), {_size(total)}; run with --delete to "
+              f"remove them")
 
 
 def _upgrade(args) -> None:
@@ -453,6 +500,25 @@ def main(argv=None) -> int:
                    help="also list adapters whose program is not installed, with the reason")
 
     s.set_defaults(func=_modules)
+
+    s = sub.add_parser("expire", help="set or clear a dataset's expiry",
+                       description="Tag a dataset to expire DAYS days from now, or never "
+                                   "(--never). Expired datasets are deleted by "
+                                   "`wiz clean --delete`; `out expire_days=N` sets the tag "
+                                   "when a job writes the dataset.")
+    s.add_argument("dataset")
+    s.add_argument("--days", type=float, help="days from now until it expires")
+    s.add_argument("--never", action="store_true", help="remove the expiry")
+    s.set_defaults(func=_expire)
+
+    s = sub.add_parser("clean", help="list or delete expired datasets",
+                       description="Find the datasets at or below each DIR whose expiry "
+                                   "(out expire_days=, wiz expire) has passed. Lists them "
+                                   "with their size; --delete removes them. Symbolic links "
+                                   "are not followed.")
+    s.add_argument("dirs", nargs="+", metavar="DIR")
+    s.add_argument("--delete", action="store_true", help="delete the expired datasets")
+    s.set_defaults(func=_clean)
 
     s = sub.add_parser("adapter", help="external-program adapters (see docs/ADAPTERS.md)")
     asub = s.add_subparsers(dest="adapter_cmd", required=True)

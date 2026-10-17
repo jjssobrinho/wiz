@@ -8,6 +8,7 @@ import numpy as np
 
 from ..dataset import (DEFAULT_VECTOR, Dataset, DatasetWriter, WizError, _tmp_sibling,
                        is_vector_name)
+from ..expiry import expiry_time
 from ..formatting import format_number
 from ..runtime import Gather, Module, Param, StreamInfo, register_module
 from ..runtime.effects import module_label
@@ -360,6 +361,7 @@ class Out(Module):
         "out file=result.wiz",
         "out file=model.su vector=MODEL",
         "out file=qc.wiz vectors=TRACE drop_attributes=wb_twt",
+        "out file=scratch.wiz expire_days=7",
     )
     params = (
         Param("file", "path", required=True, help="output path"),
@@ -371,6 +373,10 @@ class Out(Module):
         Param("vectors", "vectors", help="vectors to write (wiz output; default: all)"),
         Param("vector", "vector",
               help="the one vector an SU output exports (default: TRACE)"),
+        Param("expire_days", "float", units="days",
+              help="tag the dataset to expire this many days after the run; "
+                   "`wiz clean DIR` deletes expired datasets (wiz output; default: "
+                   "never expires)"),
     )
 
     def __init__(self, *args, **kwargs):
@@ -390,6 +396,15 @@ class Out(Module):
                                  "wiz_id is managed by wiz and cannot be dropped",
                                  at_value=True)
         self._choose_vectors(info, fmt)
+        days = self.values["expire_days"]
+        if days is not None:
+            if fmt != "wiz":
+                raise ParamError(self.name, "expire_days", "parameter 'expire_days': only "
+                                 "wiz datasets can carry an expiry, not SU files",
+                                 at_value=True)
+            if not days > 0:
+                raise ParamError(self.name, "expire_days", "parameter 'expire_days': "
+                                 "must be > 0", at_value=True)
         if not path.parent.is_dir():
             raise ParamError(self.name, "file", f"parameter 'file': directory "
                              f"{path.parent} does not exist", at_value=True)
@@ -444,8 +459,11 @@ class Out(Module):
         job = str(Path(self.origin.path).resolve()) if self.origin else None
         mods = self.flow.modules if self.flow else [self]
         log = self.flow.log_path if self.flow else None
-        return {"op": "wiz run", "job": job, "log": log, "flow": [m.job_line() for m in mods],
-                "step": (self.step or 0) + 1}
+        entry = {"op": "wiz run", "job": job, "log": log,
+                 "flow": [m.job_line() for m in mods], "step": (self.step or 0) + 1}
+        if self.values["expire_days"] is not None:
+            entry["expires"] = expiry_time(self.values["expire_days"])
+        return entry
 
     def _open(self) -> None:
         path, info = self.values["file"], self.info

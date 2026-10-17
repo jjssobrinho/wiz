@@ -136,8 +136,20 @@ Every entry has `time` (ISO 8601, local) and `op`. Entries written so far:
 | `wiz run`  | `job` (absolute job path, or `null` for flows built in Python), `log` (absolute path of the run log, e.g. `demo.log` next to `demo.job`, or `null` when the flow ran without one), `flow` (every module of the flow, written back in job syntax with defaults), `step` (1-based position of the `out` that wrote the dataset) | `out` |
 | `wiz attr` | `command` (the attributes action in job syntax) | `wiz attr` |
 | `wiz upgrade` | `from` (the previous format version) | `wiz upgrade` |
+| `wiz expire` | `expires` (see *Expiry*) | `wiz expire` |
+
+A `wiz run` entry also has `expires` when the `out` that wrote the dataset had
+`expire_days=`.
 
 Tools must accept unknown `op` values and extra keys.
+
+### Expiry
+
+A dataset can be tagged to be deleted after a date. Its expiry is the `expires`
+value of the **last** history entry that has an `expires` key: an ISO 8601 local
+time, or `null` for "never" (which cancels an earlier one). A dataset with no such
+entry never expires. Readers ignore the tag; only `wiz clean --delete` acts on it,
+by renaming an expired dataset to a hidden temporary name and then removing it.
 
 ## SU interchange
 
