@@ -1,6 +1,10 @@
+import io
 import json
 import logging
+import os
 import re
+import shutil
+import sys
 
 import numpy as np
 import pytest
@@ -336,3 +340,92 @@ def test_param_dependent_behavior_in_summary(capsys):
 def test_unknown_behavior_fails_validation():
     with pytest.raises(WizError, match=r"step 2 \(test_scale\): behavior\(\) returned 'odd'"):
         Flow([Synth(), Moody(factor=1, mode="odd")]).validate()
+
+
+# ----------------------------------------------------------------------------
+# live progress table (stderr on a terminal)
+# ----------------------------------------------------------------------------
+class _Tty(io.StringIO):
+    def isatty(self):
+        return True
+
+
+def _screen(text):
+    """The terminal's final lines: applies the live table's 'n lines up, clear
+    to the end' sequences to the text written."""
+    lines = []
+    for part in re.split(r"(\x1b\[\d+F\x1b\[J)", text):
+        m = re.fullmatch(r"\x1b\[(\d+)F\x1b\[J", part)
+        if m:
+            assert int(m.group(1)) <= len(lines)
+            del lines[len(lines) - int(m.group(1)):]
+        else:
+            assert "\x1b" not in part
+            lines.extend(part.splitlines())
+    return lines
+
+
+class _Talk(Scale):
+    """Logs a line per gather, between redraws of the table."""
+    name = "test_talk"
+
+    def process(self, gather):
+        self.log.info("talk: gather %s", gather.key)
+        yield from super().process(gather)
+
+
+def test_live_table_on_terminal(monkeypatch, tmp_path):
+    tty = _Tty()
+    monkeypatch.setattr(sys, "stderr", tty)
+    monkeypatch.setattr(shutil, "get_terminal_size", lambda *a: os.terminal_size((200, 50)))
+    flow = Flow([Synth(ngathers=3), _Talk(factor=2), Pairs(factor=1)])
+    flow.run(progress_interval=0.0, log_path=tmp_path / "f.log")
+    out = tty.getvalue()
+    # the table was drawn and redrawn while the flow ran, with the gathers so far
+    assert out.count("\x1b[") > 3
+    assert re.search(r"2 test_talk +1:1 +1 +1 +1 ", out)
+    assert "running " in out and "traces/s" in out
+    # the table under a message has the counts at that moment, not an old snapshot
+    after = out.split("talk: gather (2,)\n")[1].split("\x1b")[0]
+    assert re.search(r"2 test_talk +1:1 +1 +2 ", after)
+    # at the end only the log messages and the summary remain, no table left over
+    screen = _screen(out)
+    assert screen[0].startswith("flow: ")
+    assert [ln for ln in screen if ln.startswith("talk:")] == [
+        "talk: gather (1,)", "talk: gather (2,)", "talk: gather (3,)"]
+    assert screen[-1].startswith("flow done in")
+    assert sum(ln.startswith("module ") for ln in screen) == 1
+    assert not any(ln.startswith("running ") for ln in screen)
+    assert not any("read" in ln and "traces/s" in ln for ln in screen)
+    # the log file keeps the plain progress lines and no terminal codes
+    text = (tmp_path / "f.log").read_text()
+    assert "\x1b" not in text and re.search(r"read \d+ gathers / \d+ traces", text)
+
+
+def test_no_live_table_off_terminal(capsys):
+    Flow([Synth(ngathers=3), Scale(factor=2)]).run(progress_interval=0.0)
+    err = capsys.readouterr().err
+    assert "\x1b" not in err and "running " not in err
+    assert re.search(r"read \d+ gathers / \d+ traces", err)
+
+
+def test_no_live_table_when_terminal_too_short(monkeypatch):
+    tty = _Tty()
+    monkeypatch.setattr(sys, "stderr", tty)
+    monkeypatch.setattr(shutil, "get_terminal_size", lambda *a: os.terminal_size((200, 6)))
+    Flow([Synth(ngathers=3), Scale(factor=2)]).run(progress_interval=0.0)
+    assert "\x1b" not in tty.getvalue() and "read 3 gathers" in tty.getvalue()
+
+
+def test_live_table_redraws_between_progress_lines(monkeypatch, tmp_path):
+    # no progress line during the run, but the live table is redrawn at
+    # live_interval (here: after every gather)
+    tty = _Tty()
+    monkeypatch.setattr(sys, "stderr", tty)
+    monkeypatch.setattr(shutil, "get_terminal_size", lambda *a: os.terminal_size((200, 50)))
+    Flow([Synth(ngathers=3), Scale(factor=2)]).run(
+        progress_interval=1e6, live_interval=0.0, log_path=tmp_path / "f.log")
+    out = tty.getvalue()
+    for k in (1, 2, 3):
+        assert re.search(rf"2 test_scale +1:1 +1 +{k} +{k} ", out)
+    assert not re.search(r"read \d+ gathers", (tmp_path / "f.log").read_text())

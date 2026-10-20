@@ -5,6 +5,14 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
 
 ## Unreleased
 
+### Live progress table
+- On a terminal, `wiz run` shows the per-step table of the summary (gathers and
+  traces in/out, seconds) while the flow runs, redrawn in place about every
+  second and below each log message, with the elapsed time and reading rate. Off a
+  terminal (pipes, redirected stderr), or if the terminal is too short for the
+  table, the plain progress lines are written as before; `<job>.log` keeps
+  them in either case.
+
 ### Performance
 - `rankreduce`: the windows of a gather are processed as batches (one FFT and one
   batched SVD per window shape, `wiz.fxrank.fx_windows`) instead of one at a

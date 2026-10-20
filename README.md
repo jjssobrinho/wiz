@@ -210,8 +210,11 @@ WIZ_TEST_SU=/data/marm.su TMP=/tmp/qc wiz run examples/marmousi_qc.job
 * `--dry-run` validates only and prints each module with its configured parameters
   and the stream after it (attributes, sort keys, grouped or not).
 * Progress goes to stderr at most every 2 s, followed by a summary table (gathers
-  and traces in/out and seconds per step). Both are also written to `<job>.log`
-  next to the job file, after a copy of the job text.
+  and traces in/out and seconds per step). On a terminal the progress is that
+  table, kept below the log messages and updated in place about every second, so
+  you can see how far the gathers have got through each step (a `sort` holds
+  them until its input is read). The progress lines and the summary are also
+  written to `<job>.log` next to the job file, after a copy of the job text.
 * Gathers carry every vector of the stream. `in` reads all vectors of its dataset
   (or `vectors=A,B`) and can add vectors of other datasets with
   `merge=vec(path, SOURCE, NEW)`: same number of traces, matched trace by trace on

@@ -17,6 +17,7 @@ the job file (see stream_at, for context-aware completion).
 from __future__ import annotations
 
 import logging
+import shutil
 import sys
 import time
 from collections import deque
@@ -63,6 +64,7 @@ class Flow:
         self.warnings: list[JobWarning] = []    # from the last validate() (Module.warn)
         self.log_path: str | None = None        # absolute path of the run log, during run()
         self.header_checks = False
+        self._live: _LiveTable | None = None   # during run(), on a terminal
         self._next_id: int | None = None        # new_ids(): the next fresh wiz_id
 
     def add(self, module: Module) -> "Flow":
@@ -180,12 +182,15 @@ class Flow:
 
     # -- execution ------------------------------------------------------------
     def run(self, log_path=None, progress_interval: float = 2.0,
-            log_header: str | None = None) -> list[ModuleStats]:
+            log_header: str | None = None,
+            live_interval: float = 1.0) -> list[ModuleStats]:
         """Validate, then stream all data through the flow. Returns per-module stats.
 
         Progress goes to stderr at most every progress_interval seconds, and a
         summary table at the end; both are also written to log_path if given,
-        preceded by log_header (e.g. the job file text).
+        preceded by log_header (e.g. the job file text). On a terminal, stderr
+        shows a live table instead of the progress lines, redrawn at most every
+        live_interval seconds.
         """
         infos = self.validate()
         self._next_id = None
@@ -194,7 +199,10 @@ class Flow:
                              vectors_in=len(infos[i - 1].vectors) if i else 0,
                              vectors_out=len(infos[i].vectors))
                  for i, m in enumerate(self.steps)]
-        handlers = [logging.StreamHandler(sys.stderr)]
+        start = time.monotonic()
+        self._live = _live_table(sys.stderr, len(self.steps), progress_interval,
+                                 lambda: _live_lines(stats, time.monotonic() - start))
+        handlers = [self._live if self._live is not None else logging.StreamHandler(sys.stderr)]
         handlers[0].setFormatter(logging.Formatter("%(message)s"))
         handlers[0].setLevel(logging.INFO)     # debug messages go to the log file only
         if log_path is not None:
@@ -209,11 +217,13 @@ class Flow:
         for h in handlers:
             log.addHandler(h)
 
-        start = time.monotonic()
-        state = {"next_progress": start + progress_interval}
+        state = {"next_progress": start + progress_interval,
+                 "next_live": start + live_interval, "live_interval": live_interval}
         ok = False
         try:
             log.info("flow: %s", " -> ".join(m.name for m in self.steps))
+            if self._live is not None:
+                self._live.refresh()
             self._execute(infos, stats, start, progress_interval, state)
             ok = True
         except BaseException:
@@ -228,6 +238,8 @@ class Flow:
                 if hasattr(m, "external_seconds"):
                     st.processes = m.processes
                     st.external_seconds = m.external_seconds
+            if self._live is not None:
+                self._live.stop()            # the summary takes the table's place
             self._summary(stats, time.monotonic() - start, ok)
             for h in handlers:
                 log.removeHandler(h)
@@ -280,8 +292,12 @@ class Flow:
                     push(i + 1, g)
                 now = time.monotonic()
                 if now >= state["next_progress"]:
-                    self._progress(stats, now - start)
+                    self._progress(stats, now - start)      # also redraws the live table
                     state["next_progress"] = now + interval
+                    state["next_live"] = now + state["live_interval"]
+                elif self._live is not None and now >= state["next_live"]:
+                    self._live.refresh()
+                    state["next_live"] = now + state["live_interval"]
 
         def push(i: int, g: Gather) -> None:
             stats[i].gathers_in += 1
@@ -334,28 +350,24 @@ class Flow:
 
     # -- reporting ------------------------------------------------------------
     def _progress(self, stats: list[ModuleStats], elapsed: float) -> None:
+        """The progress line (on a terminal: to the log file only, and the
+        live table on stderr is redrawn instead)."""
         src, last = stats[0], stats[-1]
         rate = src.traces_out / elapsed if elapsed > 0 else 0.0
         log.info("%8.1fs  read %d gathers / %d traces (%.0f traces/s)  "
                  "out %d gathers / %d traces",
                  elapsed, src.gathers_out, src.traces_out, rate,
-                 last.gathers_out, last.traces_out)
+                 last.gathers_out, last.traces_out, extra={"progress": True})
+        if self._live is not None:
+            self._live.refresh()
 
     def _summary(self, stats: list[ModuleStats], elapsed: float, ok: bool) -> None:
-        w = max(len("module"), *(len(f"{s.step} {s.name}") for s in stats))
-        b = max(len("behavior"), *(len(s.behavior) for s in stats))
-        vec = [_vectors(s) for s in stats]
-        v = max(len("vectors"), *map(len, vec))
-        head = (f"{'module':<{w}}  {'behavior':<{b}}  {'vectors':>{v}}  {'gathers in':>10}  "
-                f"{'gathers out':>11}  {'traces in':>10}  {'traces out':>10}  {'seconds':>8}")
-        lines = [head, "-" * len(head)]
-        for s, n in zip(stats, vec):
-            lines.append(f"{f'{s.step} {s.name}':<{w}}  {s.behavior:<{b}}  {n:>{v}}  "
-                         f"{s.gathers_in:>10}  {s.gathers_out:>11}  {s.traces_in:>10}  "
-                         f"{s.traces_out:>10}  {s.seconds:>8.3f}")
+        lines = _table(stats)
+        head = lines[0]
         external = [s for s in stats if s.processes is not None]
         if external:
             lines.append("-" * len(head))       # the module rows end here
+        w = max(len("module"), *(len(f"{s.step} {s.name}") for s in stats))
         for s in external:
             lines.append(f"{f'{s.step} {s.name}':<{w}}  {s.processes} external process"
                          f"{'es' * (s.processes != 1)}, {s.external_seconds:.3f} s inside them")
@@ -367,12 +379,94 @@ class Flow:
 _NO_KEY = object()      # _check_output: a transform output with no input left
 
 
+def _table(stats: list[ModuleStats]) -> list[str]:
+    """The per-step table of the summary (and of the live progress): header,
+    rule and one row per step."""
+    w = max(len("module"), *(len(f"{s.step} {s.name}") for s in stats))
+    b = max(len("behavior"), *(len(s.behavior) for s in stats))
+    vec = [_vectors(s) for s in stats]
+    v = max(len("vectors"), *map(len, vec))
+    head = (f"{'module':<{w}}  {'behavior':<{b}}  {'vectors':>{v}}  {'gathers in':>10}  "
+            f"{'gathers out':>11}  {'traces in':>10}  {'traces out':>10}  {'seconds':>8}")
+    lines = [head, "-" * len(head)]
+    for s, n in zip(stats, vec):
+        lines.append(f"{f'{s.step} {s.name}':<{w}}  {s.behavior:<{b}}  {n:>{v}}  "
+                     f"{s.gathers_in:>10}  {s.gathers_out:>11}  {s.traces_in:>10}  "
+                     f"{s.traces_out:>10}  {s.seconds:>8.3f}")
+    return lines
+
+
 def _vectors(s: ModuleStats) -> str:
     """The summary's vectors column: the count through a step, 'in->out' when
     the step changed it (a source shows what it produced)."""
     if s.vectors_in in (0, s.vectors_out):
         return str(s.vectors_out)
     return f"{s.vectors_in}->{s.vectors_out}"
+
+
+def _live_lines(stats: list[ModuleStats], elapsed: float) -> list[str]:
+    """The live progress: the summary's table so far and the elapsed time."""
+    lines = _table(stats)
+    rate = stats[0].traces_out / elapsed if elapsed > 0 else 0.0
+    return lines + ["-" * len(lines[0]),
+                    f"running {elapsed:.1f} s, read {stats[0].traces_out} traces "
+                    f"({rate:.0f} traces/s)"]
+
+
+def _live_table(stream, nsteps: int, interval: float, render) -> "_LiveTable | None":
+    """A _LiveTable on stream if it is a terminal tall enough for the table
+    (steps + 5 lines) and progress is on; None otherwise (plain progress lines)."""
+    try:
+        tty = stream.isatty()
+    except (AttributeError, ValueError):
+        return None
+    if not tty or interval == float("inf"):
+        return None
+    if nsteps + 5 >= shutil.get_terminal_size().lines:
+        return None
+    return _LiveTable(stream, render)
+
+
+class _LiveTable(logging.StreamHandler):
+    """stderr on a terminal: the progress table (render() -> lines) stays drawn
+    below the log messages and is redrawn in place, cursor up and clear to the
+    end of the screen, after each message and at each refresh(); progress-line
+    records go to the log file only."""
+
+    def __init__(self, stream, render):
+        super().__init__(stream)
+        self.render = render
+        self.lines: list[str] = []      # the table as drawn
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if getattr(record, "progress", False):
+            return
+        self._erase()                   # handle() holds the lock
+        super().emit(record)
+        self._draw()
+
+    def refresh(self) -> None:
+        with self.lock:
+            self._erase()
+            self._draw()
+
+    def stop(self) -> None:
+        """Remove the table; later messages are plain lines."""
+        with self.lock:
+            self._erase()
+            self.render = None
+
+    def _erase(self) -> None:
+        if self.lines:
+            self.stream.write(f"\x1b[{len(self.lines)}F\x1b[J")
+            self.lines = []
+
+    def _draw(self) -> None:
+        if self.render is not None:
+            cols = shutil.get_terminal_size().columns
+            self.lines = [ln[:cols - 1] for ln in self.render()]   # no wrapping: keeps the count
+            self.stream.write("\n".join(self.lines) + "\n")
+        self.flush()
 
 
 class _LogFileFormatter(logging.Formatter):
