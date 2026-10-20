@@ -32,6 +32,7 @@ import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
 Ramp = Callable[[np.ndarray], np.ndarray]
+BATCH_SAMPLES = 1 << 22   # windows run through one batched FFT + SVD: at most ~4M samples
 
 
 def cosine(u: np.ndarray) -> np.ndarray:
@@ -135,22 +136,29 @@ def fast_length(n: int) -> int:
         m += 1
 
 
-def fx_window(block: np.ndarray, dt: float, rank: int, damping: float | None = None,
-              fmin: float = 0.0, fmax: float | None = None) -> np.ndarray:
-    """Rank-reduce one untapered window (M traces, n samples, dt in ms) in f-x."""
-    m, n = block.shape
+def fx_windows(blocks: np.ndarray, dt: float, rank: int, damping: float | None = None,
+               fmin: float = 0.0, fmax: float | None = None) -> np.ndarray:
+    """Rank-reduce a stack of untapered windows (B, M traces, n samples; dt in ms)
+    in f-x: one FFT, one batched SVD and one inverse FFT for the whole stack."""
+    nb, m, n = blocks.shape
     nfft = fast_length(n)
-    spec = np.fft.rfft(block, n=nfft, axis=1)
+    spec = np.fft.rfft(blocks, n=nfft, axis=2)
     freqs = np.fft.rfftfreq(nfft, dt / 1000.0)
     band = np.flatnonzero((freqs >= fmin) & (freqs <= (np.inf if fmax is None else fmax)))
     if not band.size:
-        return block
-    slices = spec[:, band].T                                     # (nf, M)
+        return blocks
+    slices = spec[:, :, band].transpose(0, 2, 1).reshape(-1, m)   # (B * nf, M)
     live = np.any(slices != 0, axis=1)
     if live.any():
         slices[live] = antidiag_mean(reduce_rank(hankel(slices[live]), rank, damping))
-    spec[:, band] = slices.T
-    return np.fft.irfft(spec, n=nfft, axis=1)[:, :n]
+    spec[:, :, band] = slices.reshape(nb, band.size, m).transpose(0, 2, 1)
+    return np.fft.irfft(spec, n=nfft, axis=2)[:, :, :n]
+
+
+def fx_window(block: np.ndarray, dt: float, rank: int, damping: float | None = None,
+              fmin: float = 0.0, fmax: float | None = None) -> np.ndarray:
+    """Rank-reduce one untapered window (M traces, n samples, dt in ms) in f-x."""
+    return fx_windows(block[None], dt, rank, damping, fmin, fmax)[0]
 
 
 def fx_rank_reduce(data: np.ndarray, dt: float, rank: int, damping: float | None = None,
@@ -161,25 +169,36 @@ def fx_rank_reduce(data: np.ndarray, dt: float, rank: int, damping: float | None
     """Rank-reduce a panel (ntr, nt) window by window; returns float32 (ntr, nt).
 
     Windows are nt_win samples by nx_win traces, overlapping by nt_over and
-    nx_over. op(block) -> block replaces the f-x operator (tests pass an
-    identity to check the merge). Dead traces stay zero.
+    nx_over. Windows of the same shape are processed together (fx_windows),
+    BATCH_SAMPLES at a time, so most of the work runs in numpy without the GIL.
+    op(block) -> block replaces the f-x operator, one window at a time (tests
+    pass an identity to check the merge). Dead traces stay zero.
     """
     data = np.asarray(data)
     if data.ndim != 2:
         raise ValueError(f"expected a 2-D panel (ntr, nt), got shape {data.shape}")
     ntr, nt = data.shape
-    if op is None:
-        def op(block):
-            return fx_window(block, dt, rank, damping, fmin, fmax)
     t_wins = windows(nt, nt_win, nt_over, ramp)
     x_wins = windows(ntr, nx_win, nx_over, ramp)
     acc = np.zeros((ntr, nt))
+    groups: dict[tuple[int, int], list] = {}       # windows by shape, live ones only
     for xs, b in x_wins:
         for ts, a in t_wins:
-            block = data[xs:xs + len(b), ts:ts + len(a)].astype(np.float64)
-            if not block.any():
-                continue
-            acc[xs:xs + len(b), ts:ts + len(a)] += op(block) * b[:, None] * a[None, :]
+            block = data[xs:xs + len(b), ts:ts + len(a)]
+            if block.any():
+                groups.setdefault(block.shape, []).append((xs, b, ts, a))
+    for (m, n), wins in groups.items():
+        step = max(1, BATCH_SAMPLES // (m * fast_length(n)))
+        for i in range(0, len(wins), step):
+            part = wins[i:i + step]
+            blocks = np.stack([data[xs:xs + m, ts:ts + n] for xs, _, ts, _ in part])
+            blocks = blocks.astype(np.float64)
+            if op is None:
+                out = fx_windows(blocks, dt, rank, damping, fmin, fmax)
+            else:
+                out = np.stack([op(blk) for blk in blocks])
+            for (xs, b, ts, a), o in zip(part, out):
+                acc[xs:xs + m, ts:ts + n] += o * b[:, None] * a[None, :]
     acc /= weight_sum(ntr, x_wins)[:, None] * weight_sum(nt, t_wins)[None, :]
     acc[~np.any(data != 0, axis=1)] = 0.0
     return acc.astype(np.float32)

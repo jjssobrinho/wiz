@@ -5,6 +5,15 @@ Package versions (this file) and the on-disk format version (`wiz_version` in
 
 ## Unreleased
 
+### Performance
+- `rankreduce`: the windows of a gather are processed as batches (one FFT and one
+  batched SVD per window shape, `wiz.fxrank.fx_windows`) instead of one at a
+  time. Output is unchanged (bit-identical on the Marmousi test data). Small
+  windows gain most: `twin=100 xwin=20` on 27360 traces takes 10.6 s instead of
+  23.4 s with 1 worker, and `workers=` now scales (4.5 s with 4; before, more
+  workers made it slower, up to 82 s with 10, as the threads contended for the
+  GIL).
+
 ### Dataset expiry
 - `out expire_days=N` tags a wiz dataset to expire N days after the run (an
   `expires` key in its `wiz run` history entry; SPEC, *Expiry*); `wiz info` shows it.

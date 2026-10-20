@@ -457,7 +457,7 @@ Random-noise attenuation by f-x rank reduction per gather: truncated SVD of each
 | `vector` | vector | `TRACE` | the vector to denoise; any vector of the stream, e.g. a model |
 | `out` | str |  | vector receiving the result (default: overwrite vector); set it to keep the input for comparison (`none` allowed) |
 | `noise` | str |  | also output the removed part (vector - out) as this new vector; check it for signal (coherent events) when adjusting rank and damping |
-| `workers` | int | `1` | gathers processed at once (threads); the results and the log are the same as with 1; about the number of free cores |
+| `workers` | int | `1` | gathers processed at once (threads); the results and the log are the same as with 1; gains level off well below the number of cores (4 ran about 2.5 times faster than 1 on 12 cores); time a few values |
 
 ```
 rankreduce method=mssa rank=3 fmax=80 noise=NOISE

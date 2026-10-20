@@ -141,6 +141,23 @@ def test_vectorized_equals_naive(damping):
     np.testing.assert_allclose(got, naive(data, 3, damping, 5.0, 90.0), atol=1e-10)
 
 
+@pytest.mark.parametrize("batch", [fxrank.BATCH_SAMPLES, 1000, 1])
+def test_batched_windows_equal_one_at_a_time(monkeypatch, batch):
+    # 47 traces x 230 samples: four window shapes (the last window of each axis is
+    # anchored at the end), a dead trace and a dead window; small batches split
+    # the stacks into several chunks
+    data = events(nx=47, nt=230) + 0.3 * np.random.default_rng(5).standard_normal((47, 230))
+    data[9] = 0.0
+    data[30:, 100:140] = 0.0
+    kw = dict(nt_win=64, nt_over=16, nx_win=20, nx_over=6)
+    expect = fxrank.fx_rank_reduce(
+        data, DT, 3, 2.0, 5.0, 90.0, **kw,
+        op=lambda b: fxrank.fx_window(b, DT, 3, 2.0, 5.0, 90.0))
+    monkeypatch.setattr(fxrank, "BATCH_SAMPLES", batch)
+    got = fxrank.fx_rank_reduce(data, DT, 3, 2.0, 5.0, 90.0, **kw)
+    np.testing.assert_allclose(got, expect, rtol=0, atol=1e-6)
+
+
 def test_noise_free_linear_events_pass():
     clean = events()
     out = fxrank.fx_rank_reduce(clean, DT, 3, nt_win=NT, nt_over=0, nx_win=NX, nx_over=0)
