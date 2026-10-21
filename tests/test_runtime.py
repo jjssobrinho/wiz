@@ -409,12 +409,27 @@ def test_no_live_table_off_terminal(capsys):
     assert re.search(r"read \d+ gathers / \d+ traces", err)
 
 
-def test_no_live_table_when_terminal_too_short(monkeypatch):
+@pytest.mark.parametrize("rows", [8, 4])
+def test_live_table_fits_a_short_terminal(monkeypatch, rows):
+    # 7 steps: the full table (11 lines) does not fit; each drawing keeps a line
+    # free and ends with the status line, and the end leaves no table behind
     tty = _Tty()
     monkeypatch.setattr(sys, "stderr", tty)
-    monkeypatch.setattr(shutil, "get_terminal_size", lambda *a: os.terminal_size((200, 6)))
-    Flow([Synth(ngathers=3), Scale(factor=2)]).run(progress_interval=0.0)
-    assert "\x1b" not in tty.getvalue() and "read 3 gathers" in tty.getvalue()
+    monkeypatch.setattr(shutil, "get_terminal_size", lambda *a: os.terminal_size((200, rows)))
+    flow = Flow([Synth(ngathers=3)] + [Scale(factor=2) for _ in range(6)])
+    flow.run(progress_interval=0.0)
+    out = tty.getvalue()
+    drawn = [int(n) for n in re.findall(r"\x1b\[(\d+)F", out)]
+    assert drawn and max(drawn) <= rows - 1
+    frames = re.split(r"\x1b\[\d+F\x1b\[J", out)[1:]
+    assert all(f.rstrip("\n").splitlines()[-1].startswith("running ") for f in frames[:-1])
+    if rows == 8:
+        assert "... 4 more steps (a taller terminal shows them)" in out
+        assert re.search(r"3 test_scale +1:1 +1 +\d", out)    # the first steps are shown
+        live = out[:out.rindex("module ")]                      # before the summary
+        assert not re.search(r"7 test_scale +1:1", live)
+    screen = _screen(out)
+    assert screen[-1].startswith("flow done") and not any("running " in ln for ln in screen)
 
 
 def test_live_table_redraws_between_progress_lines(monkeypatch, tmp_path):

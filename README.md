@@ -213,7 +213,8 @@ WIZ_TEST_SU=/data/marm.su TMP=/tmp/qc wiz run examples/marmousi_qc.job
   and traces in/out and seconds per step). On a terminal the progress is that
   table, kept below the log messages and updated in place about every second, so
   you can see how far the gathers have got through each step (a `sort` holds
-  them until its input is read). The progress lines and the summary are also
+  them until its input is read; a short terminal shows the first steps that
+  fit). The progress lines and the summary are also
   written to `<job>.log` next to the job file, after a copy of the job text.
 * Gathers carry every vector of the stream. `in` reads all vectors of its dataset
   (or `vectors=A,B`) and can add vectors of other datasets with

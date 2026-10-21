@@ -200,7 +200,7 @@ class Flow:
                              vectors_out=len(infos[i].vectors))
                  for i, m in enumerate(self.steps)]
         start = time.monotonic()
-        self._live = _live_table(sys.stderr, len(self.steps), progress_interval,
+        self._live = _live_table(sys.stderr, progress_interval,
                                  lambda: _live_lines(stats, time.monotonic() - start))
         handlers = [self._live if self._live is not None else logging.StreamHandler(sys.stderr)]
         handlers[0].setFormatter(logging.Formatter("%(message)s"))
@@ -413,18 +413,30 @@ def _live_lines(stats: list[ModuleStats], elapsed: float) -> list[str]:
                     f"({rate:.0f} traces/s)"]
 
 
-def _live_table(stream, nsteps: int, interval: float, render) -> "_LiveTable | None":
-    """A _LiveTable on stream if it is a terminal tall enough for the table
-    (steps + 5 lines) and progress is on; None otherwise (plain progress lines)."""
+def _live_table(stream, interval: float, render) -> "_LiveTable | None":
+    """A _LiveTable on stream if it is a terminal and progress is on; None
+    otherwise (plain progress lines)."""
     try:
         tty = stream.isatty()
     except (AttributeError, ValueError):
         return None
     if not tty or interval == float("inf"):
         return None
-    if nsteps + 5 >= shutil.get_terminal_size().lines:
-        return None
     return _LiveTable(stream, render)
+
+
+def _fit(lines: list[str], rows: int) -> list[str]:
+    """The live table cut to a terminal of `rows` lines, one kept free for the
+    cursor: the first step rows that fit, a note on the hidden ones, and the
+    status line (the last of lines, after a rule)."""
+    if len(lines) < rows:
+        return lines
+    if rows < 6:                            # not even one step row: the status only
+        return lines[-1:]
+    keep = rows - 3                         # header, rule and at least one step row
+    hidden = len(lines) - 2 - keep          # step rows not shown
+    return lines[:keep] + [f"... {hidden} more step{'s' * (hidden != 1)} "
+                           f"(a taller terminal shows them)", lines[-1]]
 
 
 class _LiveTable(logging.StreamHandler):
@@ -463,8 +475,9 @@ class _LiveTable(logging.StreamHandler):
 
     def _draw(self) -> None:
         if self.render is not None:
-            cols = shutil.get_terminal_size().columns
-            self.lines = [ln[:cols - 1] for ln in self.render()]   # no wrapping: keeps the count
+            cols, rows = shutil.get_terminal_size()
+            # no wrapping and no scrolling past the top: the count stays exact
+            self.lines = [ln[:cols - 1] for ln in _fit(self.render(), rows)]
             self.stream.write("\n".join(self.lines) + "\n")
         self.flush()
 
